@@ -1,13 +1,26 @@
 from pathlib import Path
 from datetime import datetime
 import ollama
+import httpx
 
 HERE = Path(__file__).parent
 WORKSPACE = (HERE)/"workspace"
 
 message = [
-    {"role":"system","content":"You are a helpful assistant, which only uses tools whenever they help answer the question, without asking first.. You must reply normally for casual chats. Dont hallucinate tools."},
+    {"role":"system","content":"You are a helpful assistant, which only uses tools whenever they help answer the question, without asking first.. You must reply normally for casual chats. Dont hallucinate tools. When you use a search tool, answer only from what the tool returned. If the result doesn't contain the answer, say you couldn't find it. Don't guess."},
 ]
+
+def search_wiki(topic:str)->str:
+    """searches for facts about peoples, places, or things using wikipedia page title search which should be name rather an entire question"""
+    topic = topic.replace(" ", "_")
+    url = f"https://en.wikipedia.org/api/rest_v1/page/summary/{topic}"
+    response = httpx.get(
+        url,
+        headers = {"User-Agent":"my-learning-project"},
+    )
+    if not (response.status_code == 200):
+        raise ValueError(f"no Wikipedia page with exactly {topic} as its title. Try a shorter title, just a name or a single subject.")
+    return response.json()["extract"]
 
 def safe_path(path:str)->Path:
     p = (WORKSPACE/path).resolve()
@@ -48,6 +61,7 @@ TOOLS = {
     "read_file" : read_file,
     "get_current_time" : get_current_time,
     "list_files" : list_files,
+    "search_wiki":search_wiki,
 }
 
 while True:
