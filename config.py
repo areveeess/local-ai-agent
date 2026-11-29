@@ -1,0 +1,9 @@
+from pathlib import Path
+
+MODEL = "qwen2.5:7b"
+MAX_ROUNDS = 10
+HERE = Path(__file__).parent
+WORKSPACE = (HERE)/"workspace"
+URL = "https://en.wikipedia.org/w/api.php"
+SYSTEM_PROMPT = "You are a helpful assistant, which only uses tools whenever they help answer the question, without asking first. You must reply normally for casual chats. Dont hallucinate tools. When you use a search tool, answer only from what the tool returned. If the result doesn't contain the answer, say you couldn't find it. Don't guess. If the user asks you to write or change something but doesn't say exactly what, ask them first, before using any tool."
+HEADERS = {"User-Agent":"my-learning-project"}
