@@ -1,4 +1,5 @@
 import pytest
+import tools
 
 from config import WORKSPACE
 from tools import add_numbers, safe_path
@@ -29,3 +30,33 @@ def test_safe_path_blocks_traversal():
 def test_safe_path_blocks_absolute():
     with pytest.raises(ValueError):  
         safe_path("C:/Windows/win.ini")
+
+def test_write_then_read(tmp_path, monkeypatch):
+    monkeypatch.setattr(tools, "WORKSPACE", tmp_path)    
+
+    tools.write_file("hello.txt", "hi there")           
+    assert tools.read_file("hello.txt") == "hi there"   
+
+def test_append(tmp_path, monkeypatch):
+    monkeypatch.setattr(tools, "WORKSPACE", tmp_path)
+    tools.write_file("hello.txt", "a\n")
+    tools.append_file("hello.txt", "b\n")
+    assert tools.read_file("hello.txt") == "a\nb\n"
+
+def test_write_overwrite(tmp_path, monkeypatch):
+    monkeypatch.setattr(tools, "WORKSPACE", tmp_path)
+    tools.write_file("hello.txt", "old")
+    tools.write_file("hello.txt", "new")
+    assert tools.read_file("hello.txt") == "new"
+
+def test_missing_file_raises_error(tmp_path,monkeypatch):
+    monkeypatch.setattr(tools, "WORKSPACE", tmp_path)
+    with pytest.raises(FileNotFoundError):
+        tools.read_file("hello.txt")
+
+def test_list_files(tmp_path,monkeypatch):
+    monkeypatch.setattr(tools, "WORKSPACE", tmp_path)
+    tools.write_file("hello.txt", "a\n")
+    tools.write_file("hi.txt", "b\n")
+    result = tools.list_files()
+    assert "hello.txt" in result and "hi.txt" in result
