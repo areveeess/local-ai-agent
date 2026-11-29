@@ -8,11 +8,11 @@ WORKSPACE = (HERE)/"workspace"
 URL = "https://en.wikipedia.org/w/api.php"
 
 message = [
-    {"role":"system","content":"You are a helpful assistant, which only uses tools whenever they help answer the question, without asking first.. You must reply normally for casual chats. Dont hallucinate tools. When you use a search tool, answer only from what the tool returned. If the result doesn't contain the answer, say you couldn't find it. Don't guess."},
+    {"role":"system","content":"You are a helpful assistant, which only uses tools whenever they help answer the question, without asking first.. You must reply normally for casual chats. Dont hallucinate tools. When you use a search tool, answer only from what the tool returned. If the result doesn't contain the answer, say you couldn't find it. Don't guess. if the user asks you to write or change something but doesn't say exactly what, ask them first, before using any tool."},
 ]
 
 def search_wiki(topic:str)->str:
-    """use this first to search for pages about peoples, places, or things on wikipedia and find titles"""
+    """use this first to search for pages about peoples, places, or things on wikipedia and find titles. use short keywords, not questions"""
     response = httpx.get(
         URL,
         params={"action" : "query", "list" : "search", "srsearch" : topic, "format" : "json"},
@@ -77,6 +77,24 @@ def list_files(path:str = "")->str:
     a = "\n".join(lst)
     return a
 
+def write_file(path:str, content:str)->str:
+    """Write text to a file in the workspace (path is relative to the workspace). Warning: this REPLACES the file's entire contents if it already exists. To add to a file, use append_file."""
+    p = safe_path(path)
+    p.parent.mkdir(parents=True, exist_ok=True)
+    with open(p, "w", encoding="utf-8") as f:
+        f.write(content)
+    return f"wrote {len(content)} characters to {path}"
+
+def append_file(path:str, content:str)->str:
+    """Add text to the END of a file without erasing anything. Use this whenever the user wants to add something (a task, a line, a note) to a file. Path is relative to the workspace."""
+    p = safe_path(path)
+    p.parent.mkdir(parents=True, exist_ok=True)
+    with open(p, "a", encoding="utf-8") as f:
+        f.write(content)
+    return f"appended {len(content)} characters to {path}"
+
+DANGEROUS = {"write_file"}
+
 TOOLS = {
     "add_numbers" : add_numbers,
     "read_file" : read_file,
@@ -84,6 +102,8 @@ TOOLS = {
     "list_files" : list_files,
     "search_wiki":search_wiki,
     "get_wiki_page":get_wiki_page,
+    "write_file":write_file,
+    "append_file":append_file
 }
 
 while True:
@@ -119,7 +139,15 @@ while True:
                     if func is None:
                         result = "unknown tool"
                     else:
-                        result = func(**args)
+                        if(names in DANGEROUS):
+                            print(f"tool: {names} : {args}")
+                            answer = input("allow? (y/n)")
+                            if (answer.strip().lower()!="y"):
+                                result = "user denied the permission to run the tool. dont retry it. ask the user what they'll prefer"
+                            else:
+                                result = func(**args)
+                        else:
+                            result = func(**args)
                 except Exception as e:
                     result="something went wrong:" + str(e)
                 
