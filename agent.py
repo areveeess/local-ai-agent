@@ -5,22 +5,43 @@ import httpx
 
 HERE = Path(__file__).parent
 WORKSPACE = (HERE)/"workspace"
+URL = "https://en.wikipedia.org/w/api.php"
 
 message = [
     {"role":"system","content":"You are a helpful assistant, which only uses tools whenever they help answer the question, without asking first.. You must reply normally for casual chats. Dont hallucinate tools. When you use a search tool, answer only from what the tool returned. If the result doesn't contain the answer, say you couldn't find it. Don't guess."},
 ]
 
 def search_wiki(topic:str)->str:
-    """searches for facts about peoples, places, or things using wikipedia page title search which should be name rather an entire question"""
-    topic = topic.replace(" ", "_")
-    url = f"https://en.wikipedia.org/api/rest_v1/page/summary/{topic}"
+    """use this first to search for pages about peoples, places, or things on wikipedia and find titles"""
     response = httpx.get(
-        url,
+        URL,
+        params={"action" : "query", "list" : "search", "srsearch" : topic, "format" : "json"},
         headers = {"User-Agent":"my-learning-project"},
     )
-    if not (response.status_code == 200):
-        raise ValueError(f"no Wikipedia page with exactly {topic} as its title. Try a shorter title, just a name or a single subject.")
-    return response.json()["extract"]
+    result = response.json()["query"]["search"]
+    if not (result):
+        raise ValueError(f"{topic} not found in any pages of wikipedia")
+    titles = []
+    for r in result[:5]:
+        titles.append(r["title"])
+    return "\n".join(titles)+"\nNext step: call get_wiki_page with one of these titles, and a focus keyword like a name."
+
+def get_wiki_page(title: str, focus:str = "")->str:
+    """reads the Wikipedia page, using a title from search_wiki, focus is optional: a specific name or keyword to jump to in a long page (e.g. a character's name). Avoid common words."""
+    response = httpx.get(
+            URL,
+            params={"action" : "query", "prop" : "extracts", "explaintext" : 1, "redirects" : 1 , "titles" : title, "format" : "json"},
+            headers = {"User-Agent":"my-learning-project"},
+        )
+    page = list(response.json()["query"]["pages"].values())[0]
+    result = page.get("extract")
+    if not (result):
+        raise ValueError(f"{title} not found")
+    idx = result.lower().find(focus.lower())
+    if(idx!=-1):
+        return result[max(0,idx-500):idx+3500]
+    else:
+        return f"{focus} not found in the page but page's content are: " + result[:4000]
 
 def safe_path(path:str)->Path:
     p = (WORKSPACE/path).resolve()
@@ -62,6 +83,7 @@ TOOLS = {
     "get_current_time" : get_current_time,
     "list_files" : list_files,
     "search_wiki":search_wiki,
+    "get_wiki_page":get_wiki_page,
 }
 
 while True:
