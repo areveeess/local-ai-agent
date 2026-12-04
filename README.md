@@ -34,13 +34,16 @@ A tool-using AI agent harness built from scratch in Python. It runs fully on you
 flowchart TD
     U[User message] --> L[LLM: qwen2.5:7b via Ollama]
     L --> D{Tool call?}
-    D -- no --> A[Print final answer]
-    D -- yes --> P{Dangerous tool?}
+    D -- no --> A[Show final answer]
+    D -- yes --> S{Same call already made<br/>for this question?}
+    S -- yes --> X[Tell the model to use the earlier result]
+    S -- no --> P{Dangerous tool?}
     P -- yes --> Q[Ask user: allow? y/n]
     Q -- denied --> R[Send denial back to the model]
     Q -- allowed --> T[Run tool]
     P -- no --> T
     T --> R2[Send tool result back to the model]
+    X --> L
     R --> L
     R2 --> L
 ```
@@ -66,11 +69,29 @@ local-ai-agent/
 
 ## Design decisions
 
+### Safety
+
 **Sandboxing by resolving paths, not by filtering strings.**
 Blocking any path that contains `..` is not enough. It misses absolute paths like `C:/Users/.../passwords.txt` and wrongly blocks safe paths like `workspace/../workspace/notes.txt`. Instead, every path is joined onto the workspace folder, fully resolved with `Path.resolve()`, and then checked with `is_relative_to(WORKSPACE)`. The workspace is the model's whole world, so `../agent.py` is refused.
 
 **Security lives in code, not in the model's judgement.**
 During testing, the model sometimes refused suspicious paths on its own, but a different model or a prompt injection could just as easily make it call the tool. So every check is enforced by the harness.
+
+**Make the safe action the easy action.**
+To add one line with `write_file`, the model had to read, remember and rewrite the whole file, and in testing it wiped content this way. `append_file` makes adding a single step that cannot erase anything, so it doesn't need approval.
+
+**Never trust model output.**
+Models sometimes send numbers as strings (`"48213"`), invent tool names, or invent parameters that don't exist. Tools convert their own inputs, unknown tools return an error message, and every tool call runs inside a `try`/`except`.
+
+### Keeping the agent on track
+
+**Tool results can guide the model.**
+A small model sometimes repeated the same search 10 times. Adding a "next step" hint to `search_wiki`'s result made this much rarer. (This is also why prompt injection is dangerous: models follow instructions they find in tool results.)
+
+**Repeat-call detection in the harness, not the prompt.**
+Even with a hint in the tool result, a small model sometimes repeated an identical call. The harness now keeps a fingerprint of every call made while answering one question, and refuses to run an exact repeat. Instead it tells the model to use the earlier result, try a different tool or arguments, or answer. A fingerprint is the tool name plus the arguments as JSON with sorted keys (`json.dumps(args, sort_keys=True)`), because the model doesn't always send arguments in the same order. The set of fingerprints resets for each new user message, since asking the same thing again later can be legitimate.
+
+### Research quality
 
 **Search, then fetch, then focus (a small retrieval step).**
 Early versions guessed exact page titles and returned only the intro paragraph, and the model filled the gaps with made-up facts. The research flow is now split into two tools: `search_wiki` finds candidate titles, and `get_wiki_page` reads one. Long pages are cut to a window around a `focus` keyword instead of always using the first 4000 characters, which keeps results within a small model's context window.
@@ -81,28 +102,21 @@ Many character names redirect to one huge list page. The model's `focus` guesses
 While debugging this, I found that the redirect section was there but my search pattern assumed a `===` heading, which list pages don't use. I confirmed it by calling the tool directly (`uv run python -c "..."`) and printing the raw redirect data, instead of guessing.
 
 **Tell the model plainly that search results aren't answers.**
-After a search, the model sometimes looked at the list of page titles and answered from memory, which gave wrong answers. Adding one sentence to `search_wiki`'s docstring, *"These are only page titles, they do not contain the answer. You must call get_wiki_page on one of them before answering"*, made it fetch a page every time in repeated tests. Small models follow "must" plus a reason much better than a polite suggestion.
-
-**Treat tool and model output as data, not markup.**
-`rich` reads `[...]` as style tags, so a file or Wikipedia page containing brackets could restyle or break the terminal output. Every value that comes from a tool or the model is passed through `rich.markup.escape()` before printing, and only the harness's own styling is left unescaped. Writing `[red]hello` to a file and reading it back shows the brackets as plain text.
+After a search, the model sometimes looked at the list of page titles and answered from memory, which gave wrong answers. Saying so in both `search_wiki`'s docstring and its result, *"These are only page titles, they do not contain the answer. You must call get_wiki_page on one of them before answering"*, made it fetch a page every time in repeated tests. Small models follow "must" plus a reason much better than a polite suggestion.
 
 **Grounding rule.**
 The system prompt tells the model to answer only from what the tools returned, and to say "I couldn't find it" otherwise. On the same question, the model went from confidently inventing a character's abilities to giving either a correct, sourced answer or an honest "not found".
 
-**Make the safe action the easy action.**
-To add one line with `write_file`, the model had to read, remember and rewrite the whole file, and in testing it wiped content this way. `append_file` makes adding a single step that cannot erase anything, so it doesn't need approval.
+### Interface and testing
 
-**Tool results can guide the model.**
-A small model sometimes repeated the same search 10 times. Adding a "next step" hint to `search_wiki`'s result fixed it in one change. (This is also why prompt injection is dangerous: models follow instructions they find in tool results.)
+**Treat tool and model output as data, not markup.**
+`rich` reads `[...]` as style tags, so a file or Wikipedia page containing brackets could restyle or break the terminal output. Every value that comes from a tool or the model is passed through `rich.markup.escape()` before printing, and only the harness's own styling is left unescaped. Writing `[red]hello` to a file and reading it back shows the brackets as plain text.
 
-**Repeat-call detection in the harness, not the prompt.**
-Even with a hint in the tool result, a small model sometimes repeated an identical call. The harness now keeps a fingerprint of every call made while answering one question, and refuses to run an exact repeat. Instead it tells the model to use the earlier result, try a different tool or arguments, or answer. A fingerprint is the tool name plus the arguments as JSON with sorted keys (`json.dumps(args, sort_keys=True)`), because the model doesn't always send arguments in the same order. The set of fingerprints resets for each new user message, since asking the same thing again later can be legitimate.
+**A spinner instead of streaming, on purpose.**
+I tried streaming with `stream=True`. It works, but tool calls arrive in one chunk and must be collected rather than read from the final chunk, and Markdown has to be redrawn as the text grows. I chose a "thinking..." spinner and a single, fully rendered Markdown answer instead, because it looks cleaner and keeps the loop simpler.
 
 **Tests that don't need the LLM.**
 The model is unpredictable, so the parts that must never break are tested directly with pytest. File-tool tests use pytest's `tmp_path` fixture and `monkeypatch` to point the workspace at a fresh temporary folder, so tests never touch real files and never leave anything behind.
-
-**Never trust model output.**
-Models sometimes send numbers as strings (`"48213"`), invent tool names, or invent parameters that don't exist. Tools convert their own inputs, unknown tools return an error message, and every tool call runs inside a `try`/`except`.
 
 ## Limitations
 
@@ -110,10 +124,10 @@ These are things I've observed and haven't solved yet:
 
 - **Small models still hallucinate.** Even with grounding, `qwen2.5:7b` sometimes mixes its own (possibly wrong) knowledge into answers, especially on multi-hop questions that need several facts connected together. Example: with the correct Wikipedia entry in front of it, the model named Johnny Joestar's Stand correctly (Tusk, all four Acts), but in the same answer called him "the son of Jonathan Joestar". That claim isn't in the source, and it's wrong.
 - **Keyword focus is naive.** When there's no redirect section to use, `focus` takes the first match, so a generic word like "stand" can land on "to stand out" instead of the relevant section. When that happens, the model can misread the wrong section (for example, giving one character's ability to another).
-- **The model sometimes skips reading.** After a search, it may answer from memory without calling `get_wiki_page`. Asking it to "check Wikipedia" usually fixes this.
+- **Partial answers.** For a two-part question, the model sometimes answers only one part, even when the source covers both.
 - **Approval fatigue.** A permission prompt only helps if the user actually reads it. It's easy to press `y` on a bad write.
 - **Wrong tool choice.** The model sometimes uses `write_file` when `append_file` was the right tool.
-- **Single user, terminal only.** There's no streaming output (answers appear all at once), no persistent memory between sessions, and no web interface yet.
+- **Single user, terminal only.** There's no persistent memory between sessions and no web interface yet.
 
 ## Setup
 
@@ -136,6 +150,14 @@ uv run agent.py
 
 Type `quit` to exit. The agent can only read and write files inside the `workspace/` folder.
 
+**Example prompts:**
+```
+what files do I have?
+who is johnny joestar and what is his stand?
+add "buy milk" to todo.txt
+add 5 + 7, then add 100 to that
+```
+
 ## Tests
 
 ```bash
@@ -147,14 +169,6 @@ uv run pytest
 - **File tools:** write, read, append, overwrite, missing files and listing, each run in an isolated temporary folder
 - **Repeat detection:** fingerprints ignore argument order, and differ when the tool or the arguments differ
 
-**Example prompts:**
-```
-what files do I have?
-who is johnny joestar and what is his stand?
-add "buy milk" to todo.txt
-add 5 + 7, then add 100 to that
-```
-
 ## Roadmap
 
 - [x] Split the code into modules (config, tools, harness)
@@ -162,7 +176,6 @@ add 5 + 7, then add 100 to that
 - [x] Detect repeated identical tool calls in the harness
 - [x] Use Wikipedia's redirect section as the focus automatically
 - [x] Terminal UI: colours, a "thinking" spinner, Markdown answers
-- [ ] Stream answers word by word as the model writes them
 - [ ] Run as a web API in the cloud, with a swappable model backend
 - [ ] Ask the model to cite which tool result each claim came from
 

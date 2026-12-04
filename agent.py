@@ -57,7 +57,11 @@ def main():
                 break
 
             with console.status("thinking..."):
-                b = ollama.chat(model=MODEL, messages=message, tools=list(TOOLS.values()))
+                b = ollama.chat(
+                    model=MODEL, 
+                    messages=message, 
+                    tools=list(TOOLS.values())
+                )
 
             if b["message"].get("tool_calls"):
                 message.append(b["message"])
