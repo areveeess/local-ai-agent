@@ -2,6 +2,8 @@
 
 A tool-using AI agent harness built from scratch in Python. It runs fully on your own machine with [Ollama](https://ollama.com). No agent frameworks are used, only a hand-written agent loop, a plugin-style tool registry, a sandboxed file system, grounded Wikipedia research and human approval for destructive actions.
 
+<!-- Record a short demo and uncomment the line below -->
+<!-- ![demo](demo.gif) -->
 
 ## Features
 
@@ -22,7 +24,8 @@ A tool-using AI agent harness built from scratch in Python. It runs fully on you
 - **Human-in-the-loop approval.** Destructive tools pause and ask `allow? (y/n)` before running.
 - **Error recovery.** Tool errors are sent back to the model instead of crashing the program, so the model can retry or explain.
 - **Repeat-call detection.** The harness refuses to run the same tool with the same arguments twice in one question, which stops small models from looping.
-- **Visible tool log.** Every tool call is printed with its arguments and result.
+- **Terminal UI with [rich](https://github.com/Textualize/rich).** A coloured prompt, a "thinking..." spinner while the model works, dimmed tool logs, a highlighted approval prompt, and answers rendered as Markdown (bold, lists, code).
+- **Visible tool log.** Every tool call is shown with its arguments and result. Long results are shortened on screen, but the model still receives the full text.
 - **Unit tests.** 14 pytest tests cover the sandbox, the file tools and the repeat detection. None of them need the LLM.
 
 ## How it works
@@ -77,6 +80,12 @@ Many character names redirect to one huge list page. The model's `focus` guesses
 
 While debugging this, I found that the redirect section was there but my search pattern assumed a `===` heading, which list pages don't use. I confirmed it by calling the tool directly (`uv run python -c "..."`) and printing the raw redirect data, instead of guessing.
 
+**Tell the model plainly that search results aren't answers.**
+After a search, the model sometimes looked at the list of page titles and answered from memory, which gave wrong answers. Adding one sentence to `search_wiki`'s docstring, *"These are only page titles, they do not contain the answer. You must call get_wiki_page on one of them before answering"*, made it fetch a page every time in repeated tests. Small models follow "must" plus a reason much better than a polite suggestion.
+
+**Treat tool and model output as data, not markup.**
+`rich` reads `[...]` as style tags, so a file or Wikipedia page containing brackets could restyle or break the terminal output. Every value that comes from a tool or the model is passed through `rich.markup.escape()` before printing, and only the harness's own styling is left unescaped. Writing `[red]hello` to a file and reading it back shows the brackets as plain text.
+
 **Grounding rule.**
 The system prompt tells the model to answer only from what the tools returned, and to say "I couldn't find it" otherwise. On the same question, the model went from confidently inventing a character's abilities to giving either a correct, sourced answer or an honest "not found".
 
@@ -99,12 +108,12 @@ Models sometimes send numbers as strings (`"48213"`), invent tool names, or inve
 
 These are things I've observed and haven't solved yet:
 
-- **Small models still hallucinate.** Even with grounding, `qwen2.5:7b` sometimes mixes its own (possibly wrong) knowledge into answers, especially on multi-hop questions that need several facts connected together.
+- **Small models still hallucinate.** Even with grounding, `qwen2.5:7b` sometimes mixes its own (possibly wrong) knowledge into answers, especially on multi-hop questions that need several facts connected together. Example: with the correct Wikipedia entry in front of it, the model named Johnny Joestar's Stand correctly (Tusk, all four Acts), but in the same answer called him "the son of Jonathan Joestar". That claim isn't in the source, and it's wrong.
 - **Keyword focus is naive.** When there's no redirect section to use, `focus` takes the first match, so a generic word like "stand" can land on "to stand out" instead of the relevant section. When that happens, the model can misread the wrong section (for example, giving one character's ability to another).
 - **The model sometimes skips reading.** After a search, it may answer from memory without calling `get_wiki_page`. Asking it to "check Wikipedia" usually fixes this.
 - **Approval fatigue.** A permission prompt only helps if the user actually reads it. It's easy to press `y` on a bad write.
 - **Wrong tool choice.** The model sometimes uses `write_file` when `append_file` was the right tool.
-- **Single user, terminal only.** There's no streaming output, no persistent memory between sessions, and no web interface yet.
+- **Single user, terminal only.** There's no streaming output (answers appear all at once), no persistent memory between sessions, and no web interface yet.
 
 ## Setup
 
@@ -152,10 +161,11 @@ add 5 + 7, then add 100 to that
 - [x] Unit tests for the tools that don't depend on the LLM
 - [x] Detect repeated identical tool calls in the harness
 - [x] Use Wikipedia's redirect section as the focus automatically
-- [ ] Terminal UI: colours, a "thinking" spinner, streaming responses
+- [x] Terminal UI: colours, a "thinking" spinner, Markdown answers
+- [ ] Stream answers word by word as the model writes them
 - [ ] Run as a web API in the cloud, with a swappable model backend
 - [ ] Ask the model to cite which tool result each claim came from
 
 ## Built with
 
-Python · [Ollama](https://ollama.com) · [qwen2.5:7b](https://ollama.com/library/qwen2.5) · [httpx](https://www.python-httpx.org/) · [uv](https://docs.astral.sh/uv/) · Wikipedia API
+Python · [Ollama](https://ollama.com) · [qwen2.5:7b](https://ollama.com/library/qwen2.5) · [httpx](https://www.python-httpx.org/) · [rich](https://github.com/Textualize/rich) · [pytest](https://pytest.org) · [uv](https://docs.astral.sh/uv/) · Wikipedia API

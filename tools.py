@@ -23,7 +23,7 @@ def search_wiki(topic:str)->str:
     titles = []
     for r in result[:5]:
         titles.append(r["title"])
-    return "\n".join(titles)+"\nNext step: call get_wiki_page with one of these titles, and a focus keyword like a name."
+    return "\n".join(titles)+"\nThese are only page titles, they do not contain the answer. Next, you must call get_wiki_page with one of these titles and a focus keyword, like a name, before answering."
 
 def get_wiki_page(title: str, focus:str = "")->str:
     """reads the Wikipedia page, using a title from search_wiki, focus is optional: a specific name or keyword to jump to in a long page (e.g. a character's name). Avoid common words."""
