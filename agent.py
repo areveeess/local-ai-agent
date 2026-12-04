@@ -2,7 +2,11 @@ from config import MAX_ROUNDS, SYSTEM_PROMPT, MODEL
 from tools import TOOLS, DANGEROUS
 import ollama
 import json
+from rich.console import Console
+from rich.markdown import Markdown
+from rich.markup import escape
 
+console = Console()
 
 def fingerprints(names: str, args: dict) -> str:
     return f"{names}|{json.dumps(args, sort_keys=True)}"
@@ -15,8 +19,8 @@ def run_tool(names: str, args: dict) -> str:
             result = "unknown tool"
         else:
             if names in DANGEROUS:
-                print(f"tool: {names} : {args}")
-                answer = input("allow? (y/n)")
+                console.print(f"[bold yellow]tool: {escape(names)} : {escape(str(args))}[/]")
+                answer = console.input("[bold yellow]allow? (y/n): [/]")
                 if answer.strip().lower() != "y":
                     result = "user denied the permission to run the tool. dont retry it. ask the user what they'll prefer"
                 else:
@@ -34,9 +38,9 @@ def main():
     ]
 
     while True:
-        a = input(">")
+        a = console.input("[bold green] > [/]")
 
-        if a == "quit" or "QUIT" or "Quit":
+        if a.strip().lower() == "quit":
             break
         if a.strip() == "":
             continue
@@ -49,10 +53,11 @@ def main():
             rounds = rounds + 1
 
             if rounds > MAX_ROUNDS:
-                print("too many rounds")
+                console.print("[red]too many rounds[/]")
                 break
 
-            b = ollama.chat(model=MODEL, messages=message, tools=list(TOOLS.values()))
+            with console.status("thinking..."):
+                b = ollama.chat(model=MODEL, messages=message, tools=list(TOOLS.values()))
 
             if b["message"].get("tool_calls"):
                 message.append(b["message"])
@@ -72,13 +77,16 @@ def main():
                         seen.add(key)
                         result = run_tool(names, args)
 
+                    shown = str(result)
                     message.append(
-                        {"role": "tool", "content": str(result), "tool_name": names}
+                        {"role": "tool", "content": shown, "tool_name": names}
                     )
-
-                    print(f"tool: {names}  {args} -> {result}")
+                    if(len(shown)>150):
+                        shown = shown[:150] +" ..."
+                    
+                    console.print(f"[dim]tool: {escape(names)}  {escape(str(args))} -> {escape(shown)}[/]")
             else:
-                print(b["message"]["content"])
+                console.print(Markdown(b["message"]["content"]))
                 message.append(
                     {"role": "assistant", "content": b["message"]["content"]}
                 )

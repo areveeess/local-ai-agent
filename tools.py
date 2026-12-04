@@ -11,7 +11,7 @@ def safe_path(path:str)->Path:
     return p
 
 def search_wiki(topic:str)->str:
-    """use this first to search for pages about peoples, places, or things on wikipedia and find titles. use short keywords, not questions"""
+    """use this first to search for pages about peoples, places, or things on wikipedia and find titles. use short keywords, not questions. These are only page titles, they do not contain the answer. You must call get_wiki_page on one of them before answering."""
     response = httpx.get(
         URL,
         params={"action" : "query", "list" : "search", "srsearch" : topic, "format" : "json"},
