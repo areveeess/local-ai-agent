@@ -4,6 +4,7 @@ import tools
 from config import WORKSPACE
 from tools import add_numbers, safe_path
 
+
 def test_add_numbers_ints():
     assert add_numbers(2, 3) == 5          
 
@@ -60,3 +61,4 @@ def test_list_files(tmp_path,monkeypatch):
     tools.write_file("hi.txt", "b\n")
     result = tools.list_files()
     assert "hello.txt" in result and "hi.txt" in result
+

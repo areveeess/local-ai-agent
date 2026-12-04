@@ -116,7 +116,7 @@ add 5 + 7, then add 100 to that
 - [ ] Terminal UI: colours, a "thinking" spinner, streaming responses
 - [ ] Detect repeated identical tool calls in the harness
 - [X] Unit tests for the tools that don't depend on the LLM
-- [ ] Split the code into modules (tools, harness, config)
+- [X] Split the code into modules (tools, harness, config)
 - [ ] Run as a web API in the cloud, with a swappable model backend
 - [ ] Ask the model to cite which tool result each claim came from
 
