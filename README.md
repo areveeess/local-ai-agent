@@ -17,7 +17,7 @@ A tool-using AI agent harness built from scratch in Python. It runs fully on you
   | `write_file` | Create or replace a file (**needs approval**) |
   | `append_file` | Add to the end of a file without erasing anything |
   | `search_wiki` | Search Wikipedia for page titles |
-  | `get_wiki_page` | Read a Wikipedia page, optionally jumping to a keyword |
+  | `get_wiki_page` | Read a Wikipedia page, jumping to the redirected section or a keyword |
 - **Sandboxed file access.** The agent can only touch files inside `workspace/`.
 - **Human-in-the-loop approval.** Destructive tools pause and ask `allow? (y/n)` before running.
 - **Error recovery.** Tool errors are sent back to the model instead of crashing the program, so the model can retry or explain.
@@ -72,6 +72,11 @@ During testing, the model sometimes refused suspicious paths on its own, but a d
 **Search, then fetch, then focus (a small retrieval step).**
 Early versions guessed exact page titles and returned only the intro paragraph, and the model filled the gaps with made-up facts. The research flow is now split into two tools: `search_wiki` finds candidate titles, and `get_wiki_page` reads one. Long pages are cut to a window around a `focus` keyword instead of always using the first 4000 characters, which keeps results within a small model's context window.
 
+**Let the data choose the section, not the model.**
+Many character names redirect to one huge list page. The model's `focus` guesses were unreliable: "stand" matched "to stand out", and once the model had guessed a wrong answer from memory, it used that wrong answer as the focus. But Wikipedia's API already reports which section a redirect points to (`tofragment`). `get_wiki_page` now decides where to start reading in this order: (1) the redirect section, found as a heading (`= Name =`) or as a list entry at the start of a line (`\nName (`); (2) the model's `focus`; (3) the start of the page. On the same question, the model still sent `focus: "Stand"`, but the tool went straight to the right entry and the answer was correct.
+
+While debugging this, I found that the redirect section was there but my search pattern assumed a `===` heading, which list pages don't use. I confirmed it by calling the tool directly (`uv run python -c "..."`) and printing the raw redirect data, instead of guessing.
+
 **Grounding rule.**
 The system prompt tells the model to answer only from what the tools returned, and to say "I couldn't find it" otherwise. On the same question, the model went from confidently inventing a character's abilities to giving either a correct, sourced answer or an honest "not found".
 
@@ -95,7 +100,8 @@ Models sometimes send numbers as strings (`"48213"`), invent tool names, or inve
 These are things I've observed and haven't solved yet:
 
 - **Small models still hallucinate.** Even with grounding, `qwen2.5:7b` sometimes mixes its own (possibly wrong) knowledge into answers, especially on multi-hop questions that need several facts connected together.
-- **Keyword focus is naive.** `focus` uses the first match, so a generic word like "stand" can land on "to stand out" instead of the relevant section. When that happens, the model can misread the wrong section (for example, giving one character's ability to another).
+- **Keyword focus is naive.** When there's no redirect section to use, `focus` takes the first match, so a generic word like "stand" can land on "to stand out" instead of the relevant section. When that happens, the model can misread the wrong section (for example, giving one character's ability to another).
+- **The model sometimes skips reading.** After a search, it may answer from memory without calling `get_wiki_page`. Asking it to "check Wikipedia" usually fixes this.
 - **Approval fatigue.** A permission prompt only helps if the user actually reads it. It's easy to press `y` on a bad write.
 - **Wrong tool choice.** The model sometimes uses `write_file` when `append_file` was the right tool.
 - **Single user, terminal only.** There's no streaming output, no persistent memory between sessions, and no web interface yet.
@@ -145,7 +151,7 @@ add 5 + 7, then add 100 to that
 - [x] Split the code into modules (config, tools, harness)
 - [x] Unit tests for the tools that don't depend on the LLM
 - [x] Detect repeated identical tool calls in the harness
-- [ ] Use Wikipedia's redirect section as the focus automatically
+- [x] Use Wikipedia's redirect section as the focus automatically
 - [ ] Terminal UI: colours, a "thinking" spinner, streaming responses
 - [ ] Run as a web API in the cloud, with a swappable model backend
 - [ ] Ask the model to cite which tool result each claim came from
