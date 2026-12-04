@@ -2,8 +2,6 @@
 
 A tool-using AI agent harness built from scratch in Python. It runs fully on your own machine with [Ollama](https://ollama.com). No agent frameworks are used, only a hand-written agent loop, a plugin-style tool registry, a sandboxed file system, grounded Wikipedia research and human approval for destructive actions.
 
-<!-- Record a short demo and uncomment the line below -->
-<!-- ![demo](demo.gif) -->
 
 ## Features
 
@@ -23,7 +21,9 @@ A tool-using AI agent harness built from scratch in Python. It runs fully on you
 - **Sandboxed file access.** The agent can only touch files inside `workspace/`.
 - **Human-in-the-loop approval.** Destructive tools pause and ask `allow? (y/n)` before running.
 - **Error recovery.** Tool errors are sent back to the model instead of crashing the program, so the model can retry or explain.
+- **Repeat-call detection.** The harness refuses to run the same tool with the same arguments twice in one question, which stops small models from looping.
 - **Visible tool log.** Every tool call is printed with its arguments and result.
+- **Unit tests.** 14 pytest tests cover the sandbox, the file tools and the repeat detection. None of them need the LLM.
 
 ## How it works
 
@@ -44,10 +44,22 @@ flowchart TD
 
 1. The user's message is added to a `messages` list that holds the whole conversation.
 2. The list is sent to the model along with every registered tool. Ollama builds each tool's schema from its **type hints and docstring**.
-3. If the model replies with `tool_calls`, the harness looks up each tool by name in the `TOOLS` registry, runs it with `func(**args)`, and appends the result as a `tool` message.
+3. If the model replies with `tool_calls`, the harness checks each call against the calls already made for this question. A new call goes to `run_tool()`, which looks the tool up by name in the `TOOLS` registry, asks for approval if it's dangerous, and runs it with `func(**args)`. The result is appended as a `tool` message.
 4. Steps 2–3 repeat until the model answers without a tool call, or the round limit (10) is reached.
 
-Adding a new tool takes two steps: write a function with type hints and a clear docstring, then add it to `TOOLS`.
+Adding a new tool takes two steps: write a function with type hints and a clear docstring in `tools.py`, then add it to `TOOLS`.
+
+### Project structure
+
+```
+local-ai-agent/
+├── config.py        # settings: model, round limit, paths, system prompt
+├── tools.py         # safe_path helper, all 8 tools, TOOLS registry, DANGEROUS set
+├── agent.py         # the harness: main() loop, run_tool(), fingerprints()
+├── test_tools.py    # tests for the sandbox and the tools
+├── test_agent.py    # tests for repeat-call fingerprints
+└── workspace/       # the only folder the agent can read and write
+```
 
 ## Design decisions
 
@@ -69,6 +81,12 @@ To add one line with `write_file`, the model had to read, remember and rewrite t
 **Tool results can guide the model.**
 A small model sometimes repeated the same search 10 times. Adding a "next step" hint to `search_wiki`'s result fixed it in one change. (This is also why prompt injection is dangerous: models follow instructions they find in tool results.)
 
+**Repeat-call detection in the harness, not the prompt.**
+Even with a hint in the tool result, a small model sometimes repeated an identical call. The harness now keeps a fingerprint of every call made while answering one question, and refuses to run an exact repeat. Instead it tells the model to use the earlier result, try a different tool or arguments, or answer. A fingerprint is the tool name plus the arguments as JSON with sorted keys (`json.dumps(args, sort_keys=True)`), because the model doesn't always send arguments in the same order. The set of fingerprints resets for each new user message, since asking the same thing again later can be legitimate.
+
+**Tests that don't need the LLM.**
+The model is unpredictable, so the parts that must never break are tested directly with pytest. File-tool tests use pytest's `tmp_path` fixture and `monkeypatch` to point the workspace at a fresh temporary folder, so tests never touch real files and never leave anything behind.
+
 **Never trust model output.**
 Models sometimes send numbers as strings (`"48213"`), invent tool names, or invent parameters that don't exist. Tools convert their own inputs, unknown tools return an error message, and every tool call runs inside a `try`/`except`.
 
@@ -77,7 +95,7 @@ Models sometimes send numbers as strings (`"48213"`), invent tool names, or inve
 These are things I've observed and haven't solved yet:
 
 - **Small models still hallucinate.** Even with grounding, `qwen2.5:7b` sometimes mixes its own (possibly wrong) knowledge into answers, especially on multi-hop questions that need several facts connected together.
-- **Keyword focus is naive.** `focus` uses the first match, so a generic word like "stand" can land on "to stand out" instead of the relevant section.
+- **Keyword focus is naive.** `focus` uses the first match, so a generic word like "stand" can land on "to stand out" instead of the relevant section. When that happens, the model can misread the wrong section (for example, giving one character's ability to another).
 - **Approval fatigue.** A permission prompt only helps if the user actually reads it. It's easy to press `y` on a bad write.
 - **Wrong tool choice.** The model sometimes uses `write_file` when `append_file` was the right tool.
 - **Single user, terminal only.** There's no streaming output, no persistent memory between sessions, and no web interface yet.
@@ -103,6 +121,17 @@ uv run agent.py
 
 Type `quit` to exit. The agent can only read and write files inside the `workspace/` folder.
 
+## Tests
+
+```bash
+uv run pytest
+```
+
+14 tests, which run in under a second without the LLM:
+- **Sandbox:** blocks `../../` traversal and absolute paths, and allows tricky but safe paths like `../workspace/notes.txt`
+- **File tools:** write, read, append, overwrite, missing files and listing, each run in an isolated temporary folder
+- **Repeat detection:** fingerprints ignore argument order, and differ when the tool or the arguments differ
+
 **Example prompts:**
 ```
 what files do I have?
@@ -113,10 +142,11 @@ add 5 + 7, then add 100 to that
 
 ## Roadmap
 
+- [x] Split the code into modules (config, tools, harness)
+- [x] Unit tests for the tools that don't depend on the LLM
+- [x] Detect repeated identical tool calls in the harness
+- [ ] Use Wikipedia's redirect section as the focus automatically
 - [ ] Terminal UI: colours, a "thinking" spinner, streaming responses
-- [ ] Detect repeated identical tool calls in the harness
-- [X] Unit tests for the tools that don't depend on the LLM
-- [X] Split the code into modules (tools, harness, config)
 - [ ] Run as a web API in the cloud, with a swappable model backend
 - [ ] Ask the model to cite which tool result each claim came from
 
