@@ -3,9 +3,10 @@ from tools import TOOLS, DANGEROUS
 import ollama
 import json
 
-def fingerprints(names: str, args:dict)->str:
+
+def fingerprints(names: str, args: dict) -> str:
     return f"{names}|{json.dumps(args, sort_keys=True)}"
-    
+
 
 def run_tool(names: str, args: dict) -> str:
     try:
@@ -35,7 +36,7 @@ def main():
     while True:
         a = input(">")
 
-        if a == "quit":
+        if a == "quit" or "QUIT" or "Quit":
             break
         if a.strip() == "":
             continue
@@ -59,14 +60,14 @@ def main():
                 for x in b["message"]["tool_calls"]:
                     names = x["function"]["name"]
                     args = x["function"]["arguments"]
-                    key = fingerprints(names,args)
+                    key = fingerprints(names, args)
                     if key in seen:
                         result = (
-    f"You already called {names} with these exact arguments for this question, "
-    "so it was not run again. Use the result you already got above. "
-    "If that result was not enough, try a different tool or different arguments, "
-    "or answer the user with what you have."
-)
+                            f"You already called {names} with these exact arguments for this question, "
+                            "so it was not run again. Use the result you already got above. "
+                            "If that result was not enough, try a different tool or different arguments, "
+                            "or answer the user with what you have."
+                        )
                     else:
                         seen.add(key)
                         result = run_tool(names, args)
@@ -74,7 +75,7 @@ def main():
                     message.append(
                         {"role": "tool", "content": str(result), "tool_name": names}
                     )
-                    
+
                     print(f"tool: {names}  {args} -> {result}")
             else:
                 print(b["message"]["content"])

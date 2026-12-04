@@ -32,11 +32,21 @@ def get_wiki_page(title: str, focus:str = "")->str:
             params={"action" : "query", "prop" : "extracts", "explaintext" : 1, "redirects" : 1 , "titles" : title, "format" : "json"},
             headers = HEADERS,
         )
-    page = list(response.json()["query"]["pages"].values())[0]
+    data = response.json()
+    redirects = data["query"].get("redirects", [])
+    page = list(data["query"]["pages"].values())[0]
     result = page.get("extract")
     if not (result):
         raise ValueError(f"{title} not found")
-    idx = result.lower().find(focus.lower())
+    idx = -1
+    if redirects:
+        fragment = redirects[0].get("tofragment")
+        if fragment:
+            idx = result.find(f"= {fragment} =")
+            if idx == -1:
+                idx = result.find(f"\n{fragment} (")
+    if(idx == -1 and focus):
+        idx = result.lower().find(focus.lower())
     if(idx!=-1):
         return result[max(0,idx-500):idx+3500]
     else:
