@@ -1,15 +1,12 @@
 # Local AI Agent
 
-A tool-using AI agent harness built from scratch in Python. It runs fully on your own machine with [Ollama](https://ollama.com). No agent frameworks are used, only a hand-written agent loop, a plugin-style tool registry, a sandboxed file system, grounded Wikipedia research and human approval for destructive actions.
-
-<!-- Record a short demo and uncomment the line below -->
-<!-- ![demo](demo.gif) -->
+A tool-using AI agent harness built from scratch in Python. It runs fully on your own machine with [Ollama](https://ollama.com). No agent frameworks are used, only a hand-written agent loop, a plugin-style tool registry, **model-written code executed in isolated Docker containers**, a sandboxed file system, grounded Wikipedia research and human approval for destructive actions.
 
 ## Features
 
 - **Agent loop with multi-step tool use.** The model can chain several tools to answer one question (e.g. search, then read a page, then answer), with a round limit to stop runaway loops.
 - **Conversation memory.** The full message history is resent every turn, because LLMs are stateless.
-- **8 tools:**
+- **9 tools:**
   | Tool | What it does |
   |---|---|
   | `get_current_time` | Current weekday, date and time |
@@ -20,6 +17,8 @@ A tool-using AI agent harness built from scratch in Python. It runs fully on you
   | `append_file` | Add to the end of a file without erasing anything |
   | `search_wiki` | Search Wikipedia for page titles |
   | `get_wiki_page` | Read a Wikipedia page, jumping to the redirected section or a keyword |
+  | `run_python` | Run model-written Python in a throwaway Docker container and return what it prints |
+- **Sandboxed code execution.** Each `run_python` call runs in a fresh Docker container with no network, a memory limit and a time limit. Failures come back as readable messages (tracebacks, "out of memory", "timed out"), so the model can fix its code and try again.
 - **Sandboxed file access.** The agent can only touch files inside `workspace/`.
 - **Human-in-the-loop approval.** Destructive tools pause and ask `allow? (y/n)` before running.
 - **Error recovery.** Tool errors are sent back to the model instead of crashing the program, so the model can retry or explain.
@@ -59,8 +58,8 @@ Adding a new tool takes two steps: write a function with type hints and a clear 
 
 ```
 local-ai-agent/
-├── config.py        # settings: model, round limit, paths, system prompt
-├── tools.py         # safe_path helper, all 8 tools, TOOLS registry, DANGEROUS set
+├── config.py        # settings: model, round limit, paths, system prompt, sandbox limits
+├── tools.py         # safe_path helper, all 9 tools, TOOLS registry, DANGEROUS set
 ├── agent.py         # the harness: main() loop, run_tool(), fingerprints()
 ├── test_tools.py    # tests for the sandbox and the tools
 ├── test_agent.py    # tests for repeat-call fingerprints
@@ -82,6 +81,36 @@ To add one line with `write_file`, the model had to read, remember and rewrite t
 
 **Never trust model output.**
 Models sometimes send numbers as strings (`"48213"`), invent tool names, or invent parameters that don't exist. Tools convert their own inputs, unknown tools return an error message, and every tool call runs inside a `try`/`except`.
+
+### Running model-written code
+
+**Why Docker, when there's already a file sandbox?**
+`safe_path` works because my own code decides what happens: it only ever opens files inside the workspace. Code written by the model can do anything my user account can do (read files, delete things, use the network, run forever), and it can't be checked line by line. So it runs in a container: an isolated mini Linux system that can't see the host's files and is deleted afterwards.
+
+**Every limit was tested by hand before it went into the tool.**
+
+| Threat | Protection | How I checked it |
+|---|---|---|
+| reading or deleting my files | the container has its own file system | listing `/` inside it shows only Linux folders, nothing from my laptop |
+| sending data out, downloading things | `--network none` | a request to example.com fails with "name resolution" |
+| using up all the RAM | `--memory 256m` | a 500 MB string gets the container killed with exit code `137` |
+| running forever | `timeout` plus `docker kill` by name | `while True: pass` is stopped after 10 seconds, and `docker ps` is empty afterwards |
+| leftover containers | `--rm` | `docker ps -a` shows nothing left behind |
+
+**The timeout trap.**
+`subprocess.run(..., timeout=10)` only stops the `docker` *client* process. The container keeps running inside the Docker daemon, and in testing an infinite loop was still burning CPU minutes later. So each container gets a unique name (`agent-` plus a short `uuid`), and on timeout the harness runs `docker kill <name>` itself.
+
+**No command injection.**
+The command is passed to `subprocess.run` as a list, so the model's code is always exactly one argument, whatever quotes or symbols it contains. Building one big command string would let code containing `"` or `;` run extra commands on the host.
+
+**Turn exit codes into words.**
+When a container is killed for using too much memory, Python never gets to print a traceback, so the model would see nothing. The tool translates exit codes into messages: `137` becomes "used more than 256m of memory", a timeout becomes "stopped after 10 seconds, check for infinite loops", and any other non-zero code comes back with the full traceback so the model can fix its code.
+
+**"You printed nothing. Don't guess."**
+Small models often forget to `print` the result. At first the tool just said "printed nothing", and the model answered from memory anyway, giving 9 vowels in "supercalifragilistic" instead of 8. The message now says that no result was seen, tells the model to wrap the value in `print(...)` and run again, and tells it not to guess. In testing, the model then kept correcting its code until it printed the real answer.
+
+**`run_python` doesn't ask for approval.**
+Unlike `write_file`, it can't touch my files or the network, and it's limited in memory and time. Asking every time would mostly cause approval fatigue.
 
 ### Keeping the agent on track
 
@@ -125,17 +154,20 @@ These are things I've observed and haven't solved yet:
 - **Small models still hallucinate.** Even with grounding, `qwen2.5:7b` sometimes mixes its own (possibly wrong) knowledge into answers, especially on multi-hop questions that need several facts connected together. Example: with the correct Wikipedia entry in front of it, the model named Johnny Joestar's Stand correctly (Tusk, all four Acts), but in the same answer called him "the son of Jonathan Joestar". That claim isn't in the source, and it's wrong.
 - **Keyword focus is naive.** When there's no redirect section to use, `focus` takes the first match, so a generic word like "stand" can land on "to stand out" instead of the relevant section. When that happens, the model can misread the wrong section (for example, giving one character's ability to another).
 - **Partial answers.** For a two-part question, the model sometimes answers only one part, even when the source covers both.
+- **Each `run_python` call starts fresh.** Functions and variables from one call are gone in the next. The model often forgets this and calls a function it defined earlier, gets a `NameError`, and has to rewrite everything. One simple calculation took 4 rounds this way.
+- **Quotes in the question can break tool calls.** Asking to count the vowels in `"supercalifragilistic"` (with quotes) made the model produce a tool call that couldn't be read, so the reply was empty. The same question without quotes worked. The harness now shows a warning instead of printing nothing.
 - **Approval fatigue.** A permission prompt only helps if the user actually reads it. It's easy to press `y` on a bad write.
 - **Wrong tool choice.** The model sometimes uses `write_file` when `append_file` was the right tool.
 - **Single user, terminal only.** There's no persistent memory between sessions and no web interface yet.
 
 ## Setup
 
-**Requirements:** [Ollama](https://ollama.com) and [uv](https://docs.astral.sh/uv/). uv installs the right Python version for you.
+**Requirements:** [Ollama](https://ollama.com), [uv](https://docs.astral.sh/uv/) and [Docker Desktop](https://www.docker.com/products/docker-desktop/) (it must be running for `run_python` to work). uv installs the right Python version for you.
 
 ```bash
-# 1. Download the model (about 4.7 GB)
+# 1. Download the model (about 4.7 GB) and the sandbox image
 ollama pull qwen2.5:7b
+docker pull python:3.12-slim
 
 # 2. Get the code
 git clone https://github.com/areveeess/local-ai-agent.git
@@ -156,6 +188,7 @@ what files do I have?
 who is johnny joestar and what is his stand?
 add "buy milk" to todo.txt
 add 5 + 7, then add 100 to that
+use python to calculate the 30th fibonacci number
 ```
 
 ## Tests
@@ -176,9 +209,12 @@ uv run pytest
 - [x] Detect repeated identical tool calls in the harness
 - [x] Use Wikipedia's redirect section as the focus automatically
 - [x] Terminal UI: colours, a "thinking" spinner, Markdown answers
-- [ ] Run as a web API in the cloud, with a swappable model backend
+- [x] Run model-written code in isolated Docker containers
+- [ ] One persistent container per session, so variables and files survive between calls
+- [ ] Web backend: submit tasks over HTTP
+- [ ] Deploy to a cloud server, with a swappable model backend
 - [ ] Ask the model to cite which tool result each claim came from
 
 ## Built with
 
-Python · [Ollama](https://ollama.com) · [qwen2.5:7b](https://ollama.com/library/qwen2.5) · [httpx](https://www.python-httpx.org/) · [rich](https://github.com/Textualize/rich) · [pytest](https://pytest.org) · [uv](https://docs.astral.sh/uv/) · Wikipedia API
+Python · [Ollama](https://ollama.com) · [qwen2.5:7b](https://ollama.com/library/qwen2.5) · [httpx](https://www.python-httpx.org/) · [rich](https://github.com/Textualize/rich) · [Docker](https://www.docker.com/) · [pytest](https://pytest.org) · [uv](https://docs.astral.sh/uv/) · Wikipedia API
