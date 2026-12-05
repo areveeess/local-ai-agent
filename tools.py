@@ -5,6 +5,8 @@ import subprocess
 import uuid
 import httpx
 
+SANDBOX_NAME = None
+
 # helper, not a tool: keeps all file access inside the workspace
 def safe_path(path:str)->Path:
     p = (WORKSPACE/path).resolve()
@@ -99,27 +101,25 @@ def append_file(path:str, content:str)->str:
     return f"appended {len(content)} characters to {path}"
 
 def run_python(code:str) -> str:
-    """Runs the python code in an isolated container and returns what it prints. only print() output comes back, so always print the result. there's no internet, so dont try to download anything. where each calls starts fresh, no variables or files are kept between calls. use it while: calculations, data processing or testing code"""
-    name = f"agent-{uuid.uuid4().hex[:8]}"
+    """Runs the python code in an isolated container and returns what it prints. only print() output comes back, so always print the result. there's no internet, so dont try to download anything. Files you save in the current folder (/work) are KEPT for the whole session, but variables and functions are NOT kept between calls. /work is now the same folder as the workspace used by the file tools. To reuse a function later, save it in a .py file (e.g. helpers.py) and import it. use it while: calculations, data processing or testing code. /work (the current folder) is the same folder as the workspace the file tools use. So files made with write_file can be imported in Python, and files Python saves show up in list_files."""
     try:
         result = subprocess.run(
-            ["docker","run","--rm",
-            "--name", name,
-            "--network", "none",
-            "--memory", SANDBOX_MEMORY,
-            SANDBOX_IMAGE, 
+            ["docker","exec",SANDBOX_NAME,
+            "timeout", str(SANDBOX_TIMEOUT),
             "python","-c",code],
             capture_output=True,
             text=True,
-            timeout=SANDBOX_TIMEOUT,
+            timeout=SANDBOX_TIMEOUT + 5,
         )
 
     except subprocess.TimeoutExpired:
-        subprocess.run(["docker", "kill", name], capture_output=True)
-        return f"timed out!, container killed, exceeded timeout of {SANDBOX_TIMEOUT} seconds. Check for infinite loops or very slow code."
+        return f"The sandbox did not respond in time. Try again, or try simpler code."
 
+    if result.returncode == 124:
+        return(f"Stopped after {SANDBOX_TIMEOUT} seconds. Check for infinite loops or very slow code.")
+    
     if result.returncode == 137:
-        return f"killed, used more than {SANDBOX_MEMORY} of memory"
+        return f"killed, the code used more than {SANDBOX_MEMORY} of memory"
 
     output = result.stdout
     if result.stderr:
@@ -132,11 +132,29 @@ def run_python(code:str) -> str:
         return "Your code ran but printed nothing, so you have NOT seen any result. Wrap the value in print(...) and run it again. Do not guess the answer"
 
     if len(output) > 4000:
-        output = output[:4000]+"\n the output was cut off as it exceeded the letter limit"
+        output = output[:4000]+"\n[the output was cut off after 4000 characters]"
 
     return output
 
-DANGEROUS = {"write_file"}
+def start_sandbox():
+    global SANDBOX_NAME
+    SANDBOX_NAME = f"agent-session-{uuid.uuid4().hex[:8]}"
+    subprocess.run(
+        ["docker", "run", "-d",
+         "--name", SANDBOX_NAME,
+         "--network", "none",
+         "--memory", SANDBOX_MEMORY,
+         "-w", "/work",
+         "-v", f"{WORKSPACE.resolve()}:/work",
+         SANDBOX_IMAGE, "sleep", "infinity"],
+        capture_output=True, check=True,
+    )
+
+def stop_sandbox():
+    if SANDBOX_NAME:
+        subprocess.run(["docker", "rm", "-f", SANDBOX_NAME], capture_output=True)
+
+DANGEROUS = {"write_file","run_python"}
 
 TOOLS = {
     "add_numbers" : add_numbers,
