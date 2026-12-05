@@ -90,7 +90,10 @@ def main():
                     
                     console.print(f"[dim]tool: {escape(names)}  {escape(str(args))} -> {escape(shown)}[/]")
             else:
-                console.print(Markdown(b["message"]["content"]))
+                if not b["message"]["content"].strip():
+                    console.print("[bold yellow](the model returned an empty reply, try rephrasing)[/]")
+                else:
+                    console.print(Markdown(b["message"]["content"]))
                 message.append(
                     {"role": "assistant", "content": b["message"]["content"]}
                 )

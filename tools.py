@@ -1,6 +1,8 @@
-from config import URL, WORKSPACE, HEADERS
+from config import URL, WORKSPACE, HEADERS, SANDBOX_MEMORY, SANDBOX_TIMEOUT, SANDBOX_IMAGE
 from pathlib import Path
 from datetime import datetime
+import subprocess
+import uuid
 import httpx
 
 # helper, not a tool: keeps all file access inside the workspace
@@ -96,6 +98,44 @@ def append_file(path:str, content:str)->str:
         f.write(content)
     return f"appended {len(content)} characters to {path}"
 
+def run_python(code:str) -> str:
+    """Runs the python code in an isolated container and returns what it prints. only print() output comes back, so always print the result. there's no internet, so dont try to download anything. where each calls starts fresh, no variables or files are kept between calls. use it while: calculations, data processing or testing code"""
+    name = f"agent-{uuid.uuid4().hex[:8]}"
+    try:
+        result = subprocess.run(
+            ["docker","run","--rm",
+            "--name", name,
+            "--network", "none",
+            "--memory", SANDBOX_MEMORY,
+            SANDBOX_IMAGE, 
+            "python","-c",code],
+            capture_output=True,
+            text=True,
+            timeout=SANDBOX_TIMEOUT,
+        )
+
+    except subprocess.TimeoutExpired:
+        subprocess.run(["docker", "kill", name], capture_output=True)
+        return f"timed out!, container killed, exceeded timeout of {SANDBOX_TIMEOUT} seconds. Check for infinite loops or very slow code."
+
+    if result.returncode == 137:
+        return f"killed, used more than {SANDBOX_MEMORY} of memory"
+
+    output = result.stdout
+    if result.stderr:
+        output += "\n" + result.stderr
+
+    if result.returncode != 0:
+        output = f"exit code {result.returncode}\n" + output
+
+    if not output.strip():
+        return "Your code ran but printed nothing, so you have NOT seen any result. Wrap the value in print(...) and run it again. Do not guess the answer"
+
+    if len(output) > 4000:
+        output = output[:4000]+"\n the output was cut off as it exceeded the letter limit"
+
+    return output
+
 DANGEROUS = {"write_file"}
 
 TOOLS = {
@@ -106,5 +146,6 @@ TOOLS = {
     "search_wiki":search_wiki,
     "get_wiki_page":get_wiki_page,
     "write_file":write_file,
-    "append_file":append_file
+    "append_file":append_file,
+    "run_python":run_python
 }
