@@ -6,9 +6,12 @@ import uuid
 import httpx
 import json
 import ast
+import threading
+import queue
 
 SANDBOX_NAME = None
 REPL = None
+OUTPUT = None
 
 # helper, not a tool: keeps all file access inside the workspace
 def safe_path(path:str)->Path:
@@ -16,6 +19,15 @@ def safe_path(path:str)->Path:
     if not (p.is_relative_to(WORKSPACE.resolve())):
         raise ValueError("the path of the file is outside the workspace, hence not allowed")
     return p
+
+def _read_lines(proc, q):
+    for line in proc.stdout:
+        q.put(line)
+    q.put("")
+
+def restart_sandbox():
+    stop_sandbox()
+    start_sandbox()
 
 def search_wiki(topic:str)->str:
     """use this first to search for pages about peoples, places, or things on wikipedia and find titles. use short keywords, not questions. These are only page titles, they do not contain the answer. You must call get_wiki_page on one of them before answering."""
@@ -119,7 +131,17 @@ def run_python(code:str) -> str:
 
     REPL.stdin.write(json.dumps({"code": code})+"\n")
     REPL.stdin.flush()
-    line = REPL.stdout.readline()
+
+    try:
+        line = OUTPUT.get(timeout=SANDBOX_TIMEOUT)
+    except queue.Empty:
+        restart_sandbox()
+        return (f"Stopped: the code ran for more than {SANDBOX_TIMEOUT} seconds. The Python session was restarted, so ALL variables, functions and imports are gone. Files in /work are still there. Re-run any setup you need, then try faster code or check for infinite loops.")
+
+    if line == "":
+        restart_sandbox()
+        return(f"The Python process crashed, most likely because the code used more than {SANDBOX_MEMORY} of memory. The Python session was restarted, so ALL variables, functions and imports are gone. Files in /work are still there. Re-run any setup you need, then try code that uses less memory.")
+    
     reply = json.loads(line)
 
     output = reply["output"]
@@ -135,7 +157,7 @@ def run_python(code:str) -> str:
     return output
 
 def start_sandbox():
-    global SANDBOX_NAME, REPL
+    global SANDBOX_NAME, REPL, OUTPUT
     SANDBOX_NAME = f"agent-session-{uuid.uuid4().hex[:8]}"
     subprocess.run(
         ["docker", "run", "-d",
@@ -155,9 +177,14 @@ def start_sandbox():
         text=True,
     )
 
+    OUTPUT = queue.Queue()
+    threading.Thread(target=_read_lines, args=(REPL,OUTPUT), daemon=True).start()
+
 def stop_sandbox():
     if SANDBOX_NAME:
         subprocess.run(["docker", "rm", "-f", SANDBOX_NAME], capture_output=True)
+
+
 
 DANGEROUS = {"write_file","run_python"}
 
