@@ -13,7 +13,6 @@ console = Console()
 def fingerprints(names: str, args: dict) -> str:
     return f"{names}|{json.dumps(args, sort_keys=True)}"
 
-
 def run_tool(names: str, args: dict) -> str:
     try:
         func = TOOLS.get(names)

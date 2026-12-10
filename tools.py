@@ -1,11 +1,14 @@
-from config import URL, WORKSPACE, HEADERS, SANDBOX_MEMORY, SANDBOX_TIMEOUT, SANDBOX_IMAGE
+from config import URL, WORKSPACE, HEADERS, SANDBOX_MEMORY, SANDBOX_TIMEOUT, SANDBOX_IMAGE, HERE
 from pathlib import Path
 from datetime import datetime
 import subprocess
 import uuid
 import httpx
+import json
+import ast
 
 SANDBOX_NAME = None
+REPL = None
 
 # helper, not a tool: keeps all file access inside the workspace
 def safe_path(path:str)->Path:
@@ -101,35 +104,30 @@ def append_file(path:str, content:str)->str:
     return f"appended {len(content)} characters to {path}"
 
 def run_python(code:str) -> str:
-    """Runs the python code in an isolated container and returns what it prints. only print() output comes back, so always print the result. there's no internet, so dont try to download anything. Files you save in the current folder (/work) are KEPT for the whole session, but variables and functions are NOT kept between calls. /work is now the same folder as the workspace used by the file tools. To reuse a function later, save it in a .py file (e.g. helpers.py) and import it. use it while: calculations, data processing or testing code. /work (the current folder) is the same folder as the workspace the file tools use. So files made with write_file can be imported in Python, and files Python saves show up in list_files."""
-    try:
-        result = subprocess.run(
-            ["docker","exec",SANDBOX_NAME,
-            "timeout", str(SANDBOX_TIMEOUT),
-            "python","-c",code],
-            capture_output=True,
-            text=True,
-            timeout=SANDBOX_TIMEOUT + 5,
-        )
+    """Run Python code in this session's isolated sandbox, like a notebook. Variables, functions and imports are KEPT between calls, so you can build on earlier code. The value of the last line is shown automatically (no print needed), and print() output comes back too. There is no internet, so don't try to download anything. The current folder (/work) is the same folder the file tools use: files made with write_file can be imported here, and files saved here show up in list_files. Use this for calculations, data processing or testing code."""
 
-    except subprocess.TimeoutExpired:
-        return f"The sandbox did not respond in time. Try again, or try simpler code."
+    if "\n" not in code and "\\n" in code:
+        try:
+            ast.parse(code)
+        except SyntaxError:
+            repaired = code.replace("\\n", "\n")
+            try:
+                ast.parse(repaired)
+                code = repaired
+            except SyntaxError:
+                pass
 
-    if result.returncode == 124:
-        return(f"Stopped after {SANDBOX_TIMEOUT} seconds. Check for infinite loops or very slow code.")
+    REPL.stdin.write(json.dumps({"code": code})+"\n")
+    REPL.stdin.flush()
+    line = REPL.stdout.readline()
+    reply = json.loads(line)
+
+    output = reply["output"]
+    if reply["error"]:
+        output += reply["error"]
     
-    if result.returncode == 137:
-        return f"killed, the code used more than {SANDBOX_MEMORY} of memory"
-
-    output = result.stdout
-    if result.stderr:
-        output += "\n" + result.stderr
-
-    if result.returncode != 0:
-        output = f"exit code {result.returncode}\n" + output
-
     if not output.strip():
-        return "Your code ran but printed nothing, so you have NOT seen any result. Wrap the value in print(...) and run it again. Do not guess the answer"
+        return "Ran successfully (no output)."
 
     if len(output) > 4000:
         output = output[:4000]+"\n[the output was cut off after 4000 characters]"
@@ -137,7 +135,7 @@ def run_python(code:str) -> str:
     return output
 
 def start_sandbox():
-    global SANDBOX_NAME
+    global SANDBOX_NAME, REPL
     SANDBOX_NAME = f"agent-session-{uuid.uuid4().hex[:8]}"
     subprocess.run(
         ["docker", "run", "-d",
@@ -145,9 +143,16 @@ def start_sandbox():
          "--network", "none",
          "--memory", SANDBOX_MEMORY,
          "-w", "/work",
+         "-v", f"{(HERE / 'repl.py').resolve()}:/sandbox/repl.py:ro", 
          "-v", f"{WORKSPACE.resolve()}:/work",
          SANDBOX_IMAGE, "sleep", "infinity"],
         capture_output=True, check=True,
+    )
+    REPL = subprocess.Popen(
+        ["docker", "exec", "-i", SANDBOX_NAME, "python", "-u", "/sandbox/repl.py"],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        text=True,
     )
 
 def stop_sandbox():
