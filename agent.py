@@ -1,5 +1,5 @@
 from config import MAX_ROUNDS, SYSTEM_PROMPT, MODEL
-from tools import TOOLS, DANGEROUS, start_sandbox, stop_sandbox
+from tools import TOOLS, DANGEROUS, SANDBOX
 import ollama
 import json
 from rich.console import Console
@@ -40,7 +40,7 @@ def main():
     message = [
         {"role": "system", "content": SYSTEM_PROMPT},
     ]
-    start_sandbox()
+    SANDBOX.start()
     try:
         while True:
             a = console.input("[bold green]> [/]")
@@ -104,7 +104,7 @@ def main():
                     )
                     break
     finally:
-        stop_sandbox()
+        SANDBOX.stop()
 
 
 if __name__ == "__main__":

@@ -11,3 +11,5 @@ wheels/
 
 # Folders
 workspace/*
+
+scratch_*.py

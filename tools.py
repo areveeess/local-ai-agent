@@ -1,4 +1,12 @@
-from config import URL, WORKSPACE, HEADERS, SANDBOX_MEMORY, SANDBOX_TIMEOUT, SANDBOX_IMAGE, HERE
+from config import (
+    URL,
+    WORKSPACE,
+    HEADERS,
+    SANDBOX_MEMORY,
+    SANDBOX_TIMEOUT,
+    SANDBOX_IMAGE,
+    HERE,
+)
 from pathlib import Path
 from datetime import datetime
 import subprocess
@@ -9,32 +17,35 @@ import ast
 import threading
 import queue
 
-SANDBOX_NAME = None
-REPL = None
-OUTPUT = None
+
 
 # helper, not a tool: keeps all file access inside the workspace
-def safe_path(path:str)->Path:
-    p = (WORKSPACE/path).resolve()
+def safe_path(path: str) -> Path:
+    p = (WORKSPACE / path).resolve()
     if not (p.is_relative_to(WORKSPACE.resolve())):
-        raise ValueError("the path of the file is outside the workspace, hence not allowed")
+        raise ValueError(
+            "the path of the file is outside the workspace, hence not allowed"
+        )
     return p
+
 
 def _read_lines(proc, q):
     for line in proc.stdout:
         q.put(line)
     q.put("")
 
-def restart_sandbox():
-    stop_sandbox()
-    start_sandbox()
 
-def search_wiki(topic:str)->str:
+def search_wiki(topic: str) -> str:
     """use this first to search for pages about peoples, places, or things on wikipedia and find titles. use short keywords, not questions. These are only page titles, they do not contain the answer. You must call get_wiki_page on one of them before answering."""
     response = httpx.get(
         URL,
-        params={"action" : "query", "list" : "search", "srsearch" : topic, "format" : "json"},
-        headers = HEADERS,
+        params={
+            "action": "query",
+            "list": "search",
+            "srsearch": topic,
+            "format": "json",
+        },
+        headers=HEADERS,
     )
     result = response.json()["query"]["search"]
     if not (result):
@@ -42,15 +53,26 @@ def search_wiki(topic:str)->str:
     titles = []
     for r in result[:5]:
         titles.append(r["title"])
-    return "\n".join(titles)+"\nThese are only page titles, they do not contain the answer. Next, you must call get_wiki_page with one of these titles and a focus keyword, like a name, before answering."
+    return (
+        "\n".join(titles)
+        + "\nThese are only page titles, they do not contain the answer. Next, you must call get_wiki_page with one of these titles and a focus keyword, like a name, before answering."
+    )
 
-def get_wiki_page(title: str, focus:str = "")->str:
+
+def get_wiki_page(title: str, focus: str = "") -> str:
     """reads the Wikipedia page, using a title from search_wiki, focus is optional: a specific name or keyword to jump to in a long page (e.g. a character's name). Avoid common words."""
     response = httpx.get(
-            URL,
-            params={"action" : "query", "prop" : "extracts", "explaintext" : 1, "redirects" : 1 , "titles" : title, "format" : "json"},
-            headers = HEADERS,
-        )
+        URL,
+        params={
+            "action": "query",
+            "prop": "extracts",
+            "explaintext": 1,
+            "redirects": 1,
+            "titles": title,
+            "format": "json",
+        },
+        headers=HEADERS,
+    )
     data = response.json()
     redirects = data["query"].get("redirects", [])
     page = list(data["query"]["pages"].values())[0]
@@ -64,42 +86,47 @@ def get_wiki_page(title: str, focus:str = "")->str:
             idx = result.find(f"= {fragment} =")
             if idx == -1:
                 idx = result.find(f"\n{fragment} (")
-    if(idx == -1 and focus):
+    if idx == -1 and focus:
         idx = result.lower().find(focus.lower())
-    if(idx!=-1):
-        return result[max(0,idx-500):idx+3500]
+    if idx != -1:
+        return result[max(0, idx - 500) : idx + 3500]
     else:
         return f"{focus} not found in the page but page's content are: " + result[:4000]
 
-def get_current_time()->str:
+
+def get_current_time() -> str:
     """returns a nicely formatted string with the weekday, date and time, use this only when user asks about current time or you need to know today's date or time."""
     now = datetime.now()
     return now.strftime("Day: %A, Date: %d %B %Y,Time: %H:%M")
 
-def add_numbers(num1:int, num2:int)->int:
-    """takes two integers and returns their sum"""
-    return int(num1)+int(num2)
 
-def read_file(path:str)->str:
+def add_numbers(num1: int, num2: int) -> int:
+    """takes two integers and returns their sum"""
+    return int(num1) + int(num2)
+
+
+def read_file(path: str) -> str:
     """reads a text file using its name from the workspace folder where path is relative to workspace and returns its content. use this when the user asks about a file"""
     p = safe_path(path)
     with open(p, "r", encoding="utf-8") as f:
         text = f.read()
     return text
 
-def list_files(path:str = "")->str:
+
+def list_files(path: str = "") -> str:
     """lists all the file available in the workspace from an optional folder inside the workspace, which defaults to the workspace itself."""
     loc = safe_path(path)
     lst = []
     for item in loc.iterdir():
-        if(item.is_dir()):
-            lst.append('/'+item.name)
+        if item.is_dir():
+            lst.append("/" + item.name)
         else:
             lst.append(item.name)
     a = "\n".join(lst)
     return a
 
-def write_file(path:str, content:str)->str:
+
+def write_file(path: str, content: str) -> str:
     """Write text to a file in the workspace (path is relative to the workspace). Warning: this REPLACES the file's entire contents if it already exists. To add to a file, use append_file."""
     p = safe_path(path)
     p.parent.mkdir(parents=True, exist_ok=True)
@@ -107,7 +134,8 @@ def write_file(path:str, content:str)->str:
         f.write(content)
     return f"wrote {len(content)} characters to {path}"
 
-def append_file(path:str, content:str)->str:
+
+def append_file(path: str, content: str) -> str:
     """Add text to the END of a file without erasing anything. Use this whenever the user wants to add something (a task, a line, a note) to a file. Path is relative to the workspace."""
     p = safe_path(path)
     p.parent.mkdir(parents=True, exist_ok=True)
@@ -115,87 +143,115 @@ def append_file(path:str, content:str)->str:
         f.write(content)
     return f"appended {len(content)} characters to {path}"
 
+
+class Sandbox:
+    def __init__(self):
+        self.name = None
+        self.repl = None
+        self.output = None
+
+    def start(self):
+        self.name = f"agent-session-{uuid.uuid4().hex[:8]}"
+        subprocess.run(
+            [
+                "docker",
+                "run",
+                "-d",
+                "--name",
+                self.name,
+                "--network",
+                "none",
+                "--memory",
+                SANDBOX_MEMORY,
+                "-w",
+                "/work",
+                "-v",
+                f"{(HERE / 'repl.py').resolve()}:/sandbox/repl.py:ro",
+                "-v",
+                f"{WORKSPACE.resolve()}:/work",
+                SANDBOX_IMAGE,
+                "sleep",
+                "infinity",
+            ],
+            capture_output=True,
+            check=True,
+        )
+        self.repl = subprocess.Popen(
+            ["docker", "exec", "-i", self.name, "python", "-u", "/sandbox/repl.py"],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            text=True,
+        )
+        self.output = queue.Queue()
+        threading.Thread(
+            target=_read_lines, args=(self.repl, self.output), daemon=True
+        ).start()
+
+    def stop(self):
+        if self.name:
+            subprocess.run(["docker", "rm", "-f", self.name], capture_output=True)
+
+    def restart(self):
+        self.stop()
+        self.start()
+
+    def run(self, code:str) -> str:
+        if "\n" not in code and "\\n" in code:
+            try:
+                ast.parse(code)
+            except SyntaxError:
+                repaired = code.replace("\\n", "\n")
+                try:
+                    ast.parse(repaired)
+                    code = repaired
+                except SyntaxError:
+                    pass
+    
+        self.repl.stdin.write(json.dumps({"code": code}) + "\n")
+        self.repl.stdin.flush()
+    
+        try:
+            line = self.output.get(timeout=SANDBOX_TIMEOUT)
+        except queue.Empty:
+            self.restart()
+            return f"Stopped: the code ran for more than {SANDBOX_TIMEOUT} seconds. The Python session was restarted, so ALL variables, functions and imports are gone. Files in /work are still there. Re-run any setup you need, then try faster code or check for infinite loops."
+    
+        if line == "":
+            self.restart()
+            return f"The Python process crashed, most likely because the code used more than {SANDBOX_MEMORY} of memory. The Python session was restarted, so ALL variables, functions and imports are gone. Files in /work are still there. Re-run any setup you need, then try code that uses less memory."
+    
+        reply = json.loads(line)
+    
+        output = reply["output"]
+        if reply["error"]:
+            output += reply["error"]
+    
+        if not output.strip():
+            return "Ran successfully (no output)."
+    
+        if len(output) > 4000:
+            output = output[:4000] + "\n[the output was cut off after 4000 characters]"
+    
+        return output
+
+SANDBOX = Sandbox()
+
 def run_python(code:str) -> str:
     """Run Python code in this session's isolated sandbox, like a notebook. Variables, functions and imports are KEPT between calls, so you can build on earlier code. The value of the last line is shown automatically (no print needed), and print() output comes back too. There is no internet, so don't try to download anything. The current folder (/work) is the same folder the file tools use: files made with write_file can be imported here, and files saved here show up in list_files. Use this for calculations, data processing or testing code."""
-
-    if "\n" not in code and "\\n" in code:
-        try:
-            ast.parse(code)
-        except SyntaxError:
-            repaired = code.replace("\\n", "\n")
-            try:
-                ast.parse(repaired)
-                code = repaired
-            except SyntaxError:
-                pass
-
-    REPL.stdin.write(json.dumps({"code": code})+"\n")
-    REPL.stdin.flush()
-
-    try:
-        line = OUTPUT.get(timeout=SANDBOX_TIMEOUT)
-    except queue.Empty:
-        restart_sandbox()
-        return (f"Stopped: the code ran for more than {SANDBOX_TIMEOUT} seconds. The Python session was restarted, so ALL variables, functions and imports are gone. Files in /work are still there. Re-run any setup you need, then try faster code or check for infinite loops.")
-
-    if line == "":
-        restart_sandbox()
-        return(f"The Python process crashed, most likely because the code used more than {SANDBOX_MEMORY} of memory. The Python session was restarted, so ALL variables, functions and imports are gone. Files in /work are still there. Re-run any setup you need, then try code that uses less memory.")
-    
-    reply = json.loads(line)
-
-    output = reply["output"]
-    if reply["error"]:
-        output += reply["error"]
-    
-    if not output.strip():
-        return "Ran successfully (no output)."
-
-    if len(output) > 4000:
-        output = output[:4000]+"\n[the output was cut off after 4000 characters]"
-
-    return output
-
-def start_sandbox():
-    global SANDBOX_NAME, REPL, OUTPUT
-    SANDBOX_NAME = f"agent-session-{uuid.uuid4().hex[:8]}"
-    subprocess.run(
-        ["docker", "run", "-d",
-         "--name", SANDBOX_NAME,
-         "--network", "none",
-         "--memory", SANDBOX_MEMORY,
-         "-w", "/work",
-         "-v", f"{(HERE / 'repl.py').resolve()}:/sandbox/repl.py:ro", 
-         "-v", f"{WORKSPACE.resolve()}:/work",
-         SANDBOX_IMAGE, "sleep", "infinity"],
-        capture_output=True, check=True,
-    )
-    REPL = subprocess.Popen(
-        ["docker", "exec", "-i", SANDBOX_NAME, "python", "-u", "/sandbox/repl.py"],
-        stdin=subprocess.PIPE,
-        stdout=subprocess.PIPE,
-        text=True,
-    )
-
-    OUTPUT = queue.Queue()
-    threading.Thread(target=_read_lines, args=(REPL,OUTPUT), daemon=True).start()
-
-def stop_sandbox():
-    if SANDBOX_NAME:
-        subprocess.run(["docker", "rm", "-f", SANDBOX_NAME], capture_output=True)
+    return SANDBOX.run(code)
 
 
 
-DANGEROUS = {"write_file","run_python"}
+DANGEROUS = {"write_file", "run_python"}
 
 TOOLS = {
-    "add_numbers" : add_numbers,
-    "read_file" : read_file,
-    "get_current_time" : get_current_time,
-    "list_files" : list_files,
-    "search_wiki":search_wiki,
-    "get_wiki_page":get_wiki_page,
-    "write_file":write_file,
-    "append_file":append_file,
-    "run_python":run_python
+    "add_numbers": add_numbers,
+    "read_file": read_file,
+    "get_current_time": get_current_time,
+    "list_files": list_files,
+    "search_wiki": search_wiki,
+    "get_wiki_page": get_wiki_page,
+    "write_file": write_file,
+    "append_file": append_file,
+    "run_python": run_python,
 }
