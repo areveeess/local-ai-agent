@@ -2,8 +2,6 @@
 
 A tool-using AI agent harness built from scratch in Python. It runs fully on your own machine with [Ollama](https://ollama.com). No agent frameworks are used, only a hand-written agent loop, a plugin-style tool registry, **model-written code executed in isolated Docker containers**, a sandboxed file system, grounded Wikipedia research and human approval for destructive actions.
 
-<!-- Record a short demo and uncomment the line below -->
-<!-- ![demo](demo.gif) -->
 
 ## Features
 
@@ -20,8 +18,9 @@ A tool-using AI agent harness built from scratch in Python. It runs fully on you
   | `append_file` | Add to the end of a file without erasing anything |
   | `search_wiki` | Search Wikipedia for page titles |
   | `get_wiki_page` | Read a Wikipedia page, jumping to the redirected section or a keyword |
-  | `run_python` | Run model-written Python in the session's Docker container and return what it prints (**needs approval**) |
-- **Sandboxed code execution.** Each session gets one Docker container with no network and a memory limit. Every `run_python` call runs inside it with a time limit. Failures come back as readable messages (tracebacks, "out of memory", "timed out"), so the model can fix its code and try again.
+  | `run_python` | Run model-written Python in the session's sandbox, like a notebook cell (**needs approval**) |
+- **Sandboxed code execution that works like a notebook.** Each session gets one Docker container with no network and a memory limit, running a small Python kernel (`repl.py`). Variables, functions and imports survive between calls, and the value of the last line is shown automatically, so the model doesn't need `print`.
+- **Recovers from stuck or crashed code.** An infinite loop is stopped after 10 seconds and code that runs out of memory is detected. Either way the kernel restarts automatically and the model is told exactly what was lost (variables) and what's safe (files). The agent never freezes.
 - **Shared workspace.** The workspace folder is mounted into the container as `/work`. A file saved with `write_file` can be imported in Python, and files that Python creates show up in `list_files`.
 - **Sandboxed file access.** The agent can only touch files inside `workspace/`.
 - **Human-in-the-loop approval.** `write_file` and `run_python` pause and ask `allow? (y/n)` before running. Code is shown in a box with syntax colouring and line numbers, so it can actually be read before approving.
@@ -65,6 +64,7 @@ local-ai-agent/
 ├── config.py        # settings: model, round limit, paths, system prompt, sandbox limits
 ├── tools.py         # safe_path helper, all 9 tools, sandbox start/stop, TOOLS registry, DANGEROUS set
 ├── agent.py         # the harness: main() loop, run_tool(), fingerprints()
+├── repl.py          # the Python kernel that runs inside the sandbox container
 ├── test_tools.py    # tests for the sandbox and the tools
 ├── test_agent.py    # tests for repeat-call fingerprints
 └── workspace/       # the only folder the agent can read and write
@@ -91,23 +91,40 @@ Models sometimes send numbers as strings (`"48213"`), invent tool names, or inve
 **Why Docker, when there's already a file sandbox?**
 `safe_path` works because my own code decides what happens: it only ever opens files inside the workspace. Code written by the model can do anything my user account can do (read files, delete things, use the network, run forever), and it can't be checked line by line. So it runs in a container: an isolated mini Linux system that can't see the host's files and is deleted afterwards.
 
-**Every limit was tested by hand before it went into the tool.**
+**Every limit was tested before it went into the tool.**
 
 | Threat | Protection | How I checked it |
 |---|---|---|
 | reading or deleting my files | the container has its own file system | listing `/` inside it shows only Linux folders, nothing from my laptop |
 | sending data out, downloading things | `--network none` | a request to example.com fails with "name resolution" |
-| using up all the RAM | `--memory 256m` | a 500 MB string gets the container killed with exit code `137` |
-| running forever | Linux `timeout` *inside* the container | `while True: pass` is stopped after 10 seconds (exit code `124`), and the next call still works |
-| leftover containers | `docker rm -f` in a `finally` block | after `quit` or Ctrl+C, `docker ps` is empty |
+| using up all the RAM | `--memory 256m` | `[0] * 10**9` crashes the kernel; the harness detects it, restarts, and the next call (`2 + 2`) returns `4` |
+| running forever | a time limit on waiting for the kernel's reply | `while True: pass` is stopped after 10 seconds, the kernel restarts, and the agent never freezes |
+| leftover containers | `docker rm -f` in a `finally` block, and before every restart | after `quit`, Ctrl+C or a restart, `docker ps` shows at most the one current container |
 
-**One container per session, not per call.**
-The first version started a fresh `docker run --rm` container for every call, so anything the model made was gone by the next call. The model kept calling functions it had defined earlier and getting `NameError`s. Now `agent.py` starts one container when the session begins (`docker run -d ... sleep infinity`), each `run_python` call uses `docker exec` inside it, and a `try`/`finally` around the whole session deletes it at the end, even after a crash or Ctrl+C.
+**How the sandbox evolved: one container per call, then per session, then a kernel.**
+1. **A throwaway container per call** (`docker run --rm`). Safe and simple, but anything the model made was gone by the next call, so it kept calling functions it had defined earlier and getting `NameError`s.
+2. **One container per session** (`docker run -d ... sleep infinity`, then `docker exec` for each call). Testing this by hand showed that **files survive between `exec` calls, but variables don't**. Each `exec` starts a new Python process, and a process's memory disappears when it ends. The container lives on, but the processes inside it don't.
+3. **One long-running Python process per session** (`repl.py`), which is what runs now. It keeps a single namespace dictionary for the whole session, so variables, functions and imports survive, like a Jupyter kernel.
 
-Testing this by hand showed something important: **files survive between `docker exec` calls, but variables don't.** Each `exec` starts a new Python process, and a process's memory disappears when it ends. The container lives on, but the processes inside it don't. So the model is told to save reusable functions in a file and import them.
+**The kernel: `repl.py`.**
+`repl.py` reads one request per line from stdin, runs it, and writes one reply per line to stdout. Each message is a single line of JSON (`{"code": ...}` in, `{"output": ..., "error": ...}` out), so "one line = one complete message" and the harness always knows where a reply ends. Inside it:
+- `exec(code, namespace)` with the **same dictionary every time** is what makes variables persist.
+- `ast.parse` splits off the last statement. If it's an expression, it's evaluated with `eval` and its `repr` is printed, so `fibonacci(30)` shows `832040` without `print`. `None` isn't shown, so `print('hi')` doesn't also show `None`.
+- `redirect_stdout` captures what the code prints, so it goes *inside* the JSON reply instead of corrupting the pipe.
+- **It must never crash**, because a crash wipes every variable. Errors from the model's code come back as text, with my own frames trimmed so the traceback only mentions `<code>`. Invalid JSON input gets an error reply instead of killing the loop. While testing, a bug *inside* an `except` block (calling `format_exc` with the wrong arguments) crashed the whole function. Nothing catches errors in error handlers, so that code has to be simple and correct.
+- It's mounted **read-only** at `/sandbox/repl.py`, outside `/work`, so the model's code can't overwrite the program that runs it.
 
-**The timeout trap, twice.**
-`subprocess.run(..., timeout=10)` only stops the `docker` *client* process. The code keeps running inside the Docker daemon, and in testing an infinite loop was still burning CPU minutes later. The first fix was to name each container and `docker kill` it on timeout. With one container per session, that would delete all of the model's files, so the time limit now runs *inside* the container with Linux's `timeout` command, which kills only the stuck process and exits with code `124`. `subprocess`'s own timeout stays as a backup, a few seconds longer, in case Docker itself hangs.
+The harness starts it with `subprocess.Popen(["docker", "exec", "-i", ..., "python", "-u", "/sandbox/repl.py"])` and keeps the pipes open for the whole session. `-i` keeps stdin open, and `-u` and `flush=True` stop replies from being held back in a buffer.
+
+**Time limits need a thread.**
+`readline()` waits forever, so an infinite loop would freeze the whole agent. A background **reader thread** reads the kernel's stdout and puts each line into a `queue.Queue`, and `run_python` waits with `queue.get(timeout=10)`. If nothing arrives, it gets `queue.Empty`. If the kernel dies (for example, killed for using too much memory), the reader thread puts an empty string on the queue as a signal. In both cases the harness restarts the sandbox and tells the model clearly that **all variables, functions and imports are gone, but files in `/work` are still there**. Without that, the model kept using variables that no longer existed. In testing, it did re-create its variables after being told.
+
+Restarting the whole container is safe because the files in `/work` aren't really in the container. They live in `workspace/` on the host, and the container only sees them through the mount.
+
+Each reader thread is given **its own** process and queue as arguments instead of reading the module-level globals. After a restart, the old thread finishes off the dying process and puts `""` on *its* queue. If it used the global, that `""` would land in the *new* queue, and the next good call would look like a crash. This is a race condition that would only show up occasionally.
+
+**The timeout trap.**
+The first time limit was `subprocess.run(..., timeout=10)`. That only stops the `docker` *client* process, and the code kept running inside the Docker daemon: an infinite loop was still burning CPU minutes later. That's why every version of the time limit has to stop the code where it actually runs, not just the program that asked for it.
 
 **Two file systems, joined by a mount.**
 After the switch to a session container, the model saved `helpers.py` with `write_file`, then got `ModuleNotFoundError` when importing it in Python. The file tools write to `workspace/` on the host, and the container couldn't see that folder. Mounting it with `-v <workspace>:/work` makes them one folder, seen from both sides. Only that folder is shared, so the container still can't see anything else on the host.
@@ -118,11 +135,14 @@ With a writable mount, Python code could overwrite workspace files without ever 
 **No command injection.**
 The command is passed to `subprocess.run` as a list, so the model's code is always exactly one argument, whatever quotes or symbols it contains. Building one big command string would let code containing `"` or `;` run extra commands on the host.
 
-**Turn exit codes into words.**
-When code is killed for using too much memory, Python never gets to print a traceback, so the model would see nothing. The tool translates exit codes into messages: `137` becomes "used more than 256m of memory", `124` becomes "stopped after 10 seconds, check for infinite loops", and any other non-zero code comes back with the full traceback so the model can fix its code.
+**Failures in words, not silence.**
+When code is killed for using too much memory, Python never gets to print a traceback, so the model would see nothing at all. Every failure comes back as a message that says what happened and what to do next: a timeout, a crash (most likely memory), or the code's own traceback so the model can fix it.
 
-**"You printed nothing. Don't guess."**
-Small models often forget to `print` the result. At first the tool just said "printed nothing", and the model answered from memory anyway, giving 9 vowels in "supercalifragilistic" instead of 8. The message now says that no result was seen, tells the model to wrap the value in `print(...)` and run again, and tells it not to guess. In testing, the model then kept correcting its code until it printed the real answer.
+**The same message has to change when the system changes.**
+Before the kernel, small models often forgot to `print`. The tool said "printed nothing", and the model answered from memory anyway, giving 9 vowels in "supercalifragilistic" instead of 8. So the message became "you have NOT seen any result, print it and run again, don't guess". Once the kernel showed the last value automatically, an empty result usually just meant an assignment like `y = 10`, and that strict message caused pointless extra calls and approvals. It's now simply "Ran successfully (no output)". The Fibonacci question went from 4 rounds to 1.
+
+**Repairing one specific model mistake.**
+The model sometimes double-escapes its code, sending the characters `\` and `n` instead of real line breaks, so the whole function arrives as one broken line. `run_python` repairs this only when it's clearly the problem: the code has no real line breaks, contains `\n` as text, fails to parse, *and* parses correctly after the repair. A blind replace would break valid code like `print("a\nb")`. The repair lives in the harness, not in `repl.py`, so the kernel stays a simple "run what you're given" program.
 
 ### Keeping the agent on track
 
@@ -166,9 +186,10 @@ These are things I've observed and haven't solved yet:
 - **Small models still hallucinate.** Even with grounding, `qwen2.5:7b` sometimes mixes its own (possibly wrong) knowledge into answers, especially on multi-hop questions that need several facts connected together. Example: with the correct Wikipedia entry in front of it, the model named Johnny Joestar's Stand correctly (Tusk, all four Acts), but in the same answer called him "the son of Jonathan Joestar". That claim isn't in the source, and it's wrong.
 - **Keyword focus is naive.** When there's no redirect section to use, `focus` takes the first match, so a generic word like "stand" can land on "to stand out" instead of the relevant section. When that happens, the model can misread the wrong section (for example, giving one character's ability to another).
 - **Partial answers.** For a two-part question, the model sometimes answers only one part, even when the source covers both.
-- **Variables don't survive between `run_python` calls.** Files do, but each call is a new Python process. The model sometimes forgets this and calls a function it defined in an earlier call.
-- **The model often forgets to `print`.** The "printed nothing, don't guess" message gets it to fix its code, but that costs an extra round (and an extra approval) almost every time.
+- **A timeout or crash wipes all variables.** Stopping stuck code means restarting the kernel, so everything in memory is lost. The model is told, and files are kept, but long setups have to be re-run.
 - **Lots of approvals.** Every code run asks for approval, which is safe but adds up over a long session.
+- **The sandbox has no automated tests.** It was tested directly with `uv run python -c "..."` (no model), but those checks aren't in the pytest suite, because they need Docker running.
+- **The model sometimes refuses test code.** It wouldn't run a deliberately huge allocation to test the memory limit, so harness failure paths are tested by calling the tools directly instead.
 - **Quotes in the question can break tool calls.** Asking to count the vowels in `"supercalifragilistic"` (with quotes) made the model produce a tool call that couldn't be read, so the reply was empty. The same question without quotes worked. The harness now shows a warning instead of printing nothing.
 - **Approval fatigue.** A permission prompt only helps if the user actually reads it. It's easy to press `y` on a bad write.
 - **Wrong tool choice.** The model sometimes uses `write_file` when `append_file` was the right tool.
@@ -194,7 +215,7 @@ uv sync
 uv run agent.py
 ```
 
-Type `quit` to exit. The agent can only read and write files inside the `workspace/` folder, which also appears as `/work` inside the code sandbox. The sandbox container is created when the agent starts and deleted when it exits.
+Type `quit` to exit. The agent can only read and write files inside the `workspace/` folder, which also appears as `/work` inside the code sandbox. The sandbox container (and the Python kernel inside it) is created when the agent starts and deleted when it exits.
 
 **Example prompts:**
 ```
@@ -203,6 +224,7 @@ who is johnny joestar and what is his stand?
 add "buy milk" to todo.txt
 add 5 + 7, then add 100 to that
 use python to calculate the 30th fibonacci number
+use python to set x = 42          (then, in a new message)  use python to show x * 2
 ```
 
 ## Tests
@@ -225,7 +247,9 @@ uv run pytest
 - [x] Terminal UI: colours, a "thinking" spinner, Markdown answers
 - [x] Run model-written code in isolated Docker containers
 - [x] One container per session, with the workspace mounted, so files survive between calls
-- [ ] A persistent Python process, so variables survive too and the last value is shown automatically (like Jupyter)
+- [x] A persistent Python kernel, so variables survive too and the last value is shown automatically (like Jupyter)
+- [x] Time limits and automatic restart for stuck or crashed code
+- [ ] Automated tests for the sandbox (they need Docker)
 - [ ] Web backend: submit tasks over HTTP
 - [ ] Deploy to a cloud server, with a swappable model backend
 - [ ] Ask the model to cite which tool result each claim came from
