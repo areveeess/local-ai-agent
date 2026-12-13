@@ -13,96 +13,97 @@ console = Console()
 def fingerprints(names: str, args: dict) -> str:
     return f"{names}|{json.dumps(args, sort_keys=True)}"
 
-def run_tool(names: str, args: dict) -> str:
+def run_tool(names: str, args: dict, approve) -> str:
     try:
         func = TOOLS.get(names)
         if func is None:
-            result = "unknown tool"
-        else:
-            if names in DANGEROUS:
-                if names == "run_python":
-                    console.print(Panel(Syntax(args["code"], "python", line_numbers=True), title="run_python wants to run this code"))
-                else:
-                    console.print(f"[bold yellow]tool: {escape(names)} : {escape(str(args))}[/]")
-                answer = console.input("[bold yellow]allow? (y/n): [/]")
-                if answer.strip().lower() != "y":
-                    result = "user denied the permission to run the tool. dont retry it. ask the user what they'll prefer"
-                else:
-                    result = func(**args)
-            else:
-                result = func(**args)
+            return "unknown tool"
+
+        if names in DANGEROUS and not approve(names, args):
+            return ("The user chose not to allow this. Don't retry it. "
+                    "Ask the user what they'd like to do instead.")
+
+        return str(func(**args))
     except Exception as e:
-        result = "something went wrong:" + str(e)
-    return result
+        return "something went wrong: " + str(e)
+
+def agent_turn(message: list, user_text: str, approve, on_tool) -> str:
+    """Run the model and tools for ONE user message. Returns the final reply text."""
+    message.append({"role": "user", "content": user_text})
+
+    rounds = 0
+    seen = set()
+    while True:
+        rounds = rounds + 1
+        if rounds > MAX_ROUNDS:
+            return "(stopped: too many rounds)"                  
+
+        b = ollama.chat(model=MODEL, messages=message, tools=list(TOOLS.values()))
+
+        if b["message"].get("tool_calls"):
+            message.append(b["message"])
+            for x in b["message"]["tool_calls"]:
+                names = x["function"]["name"]
+                args = x["function"]["arguments"]
+                key = fingerprints(names, args)
+                if key in seen:
+                    result = (
+                        f"You already called {names} with these exact arguments for this question, "
+                        "so it was not run again. Use the result you already got above. "
+                        "If that result was not enough, try a different tool or different arguments, "
+                        "or answer the user with what you have."
+                    )
+                else:
+                    seen.add(key)
+                    result = run_tool(names, args, approve)      
+
+                message.append({"role": "tool", "content": result, "tool_name": names})
+                on_tool(names, args, result)                     
+        else:
+            content = b["message"]["content"]
+            message.append({"role": "assistant", "content": content})
+            if not content.strip():
+                return "(the model returned an empty reply, try rephrasing)"
+            return content                                       
+    
 
 
 def main():
-    message = [
-        {"role": "system", "content": SYSTEM_PROMPT},
-    ]
+    message = [{"role": "system", "content": SYSTEM_PROMPT}]
+    status = console.status("thinking...")
+
+    def terminal_approve(name, args) -> bool:
+        status.stop()                                            
+        if name == "run_python":
+            console.print(Panel(Syntax(args["code"], "python", line_numbers=True),
+                                title="run_python wants to run this code"))
+        else:
+            console.print(f"[bold yellow]tool: {escape(name)} : {escape(str(args))}[/]")
+        answer = console.input("[bold yellow]allow? (y/n): [/]")
+        status.start()                                           
+        return answer.strip().lower() == "y"
+
+    def terminal_log(name, args, result):
+        shown = str(result)
+        if len(shown) > 150:
+            shown = shown[:150] + " ..."
+        console.print(f"[dim]tool: {escape(name)}  {escape(str(args))} -> {escape(shown)}[/]")
+
     SANDBOX.start()
     try:
         while True:
             a = console.input("[bold green]> [/]")
-
             if a.strip().lower() == "quit":
                 break
             if a.strip() == "":
                 continue
 
-            message.append({"role": "user", "content": a})
-
-            rounds = 0
-            seen = set()
-            while True:
-                rounds = rounds + 1
-
-                if rounds > MAX_ROUNDS:
-                    console.print("[red]too many rounds[/]")
-                    break
-
-                with console.status("thinking..."):
-                    b = ollama.chat(
-                        model=MODEL, 
-                        messages=message, 
-                        tools=list(TOOLS.values())
-                    )
-
-                if b["message"].get("tool_calls"):
-                    message.append(b["message"])
-
-                    for x in b["message"]["tool_calls"]:
-                        names = x["function"]["name"]
-                        args = x["function"]["arguments"]
-                        key = fingerprints(names, args)
-                        if key in seen:
-                            result = (
-                                f"You already called {names} with these exact arguments for this question, "
-                                "so it was not run again. Use the result you already got above. "
-                                "If that result was not enough, try a different tool or different arguments, "
-                                "or answer the user with what you have."
-                            )
-                        else:
-                            seen.add(key)
-                            result = run_tool(names, args)
-
-                        shown = str(result)
-                        message.append(
-                            {"role": "tool", "content": shown, "tool_name": names}
-                        )
-                        if(len(shown)>150):
-                            shown = shown[:150] +" ..."
-                        
-                        console.print(f"[dim]tool: {escape(names)}  {escape(str(args))} -> {escape(shown)}[/]")
-                else:
-                    if not b["message"]["content"].strip():
-                        console.print("[bold yellow](the model returned an empty reply, try rephrasing)[/]")
-                    else:
-                        console.print(Markdown(b["message"]["content"]))
-                    message.append(
-                        {"role": "assistant", "content": b["message"]["content"]}
-                    )
-                    break
+            status.start()
+            try:
+                reply = agent_turn(message, a, terminal_approve, terminal_log)
+            finally:
+                status.stop()                                   
+            console.print(Markdown(reply))
     finally:
         SANDBOX.stop()
 
