@@ -5,11 +5,16 @@ from pydantic import BaseModel
 import uuid
 import subprocess
 from contextlib import asynccontextmanager
+from agent import agent_turn
 
 
 class AddRequest(BaseModel):
     num1: int
     num2: int
+
+class MessageRequest(BaseModel):
+    text: str
+    allow_dangerous: bool = False
 
 
 def cleanup_leftover_sandboxes():
@@ -78,3 +83,21 @@ def delete_session(session_id: str):
     SESSIONS[session_id]["sandbox"].stop()
     del SESSIONS[session_id]
     return {"deleted": session_id}
+
+@app.post("/sessions/{session_id}/messages")
+def send_message(session_id: str, req: MessageRequest):
+    if session_id not in SESSIONS:
+        raise HTTPException(status_code=404, detail="Session Not Found")
+    session = SESSIONS[session_id]
+
+    tool_calls = []                              
+
+    def web_approve(name, args) -> bool:
+        return req.allow_dangerous               
+
+    def web_log(name, args, result):
+        tool_calls.append({"name": name, "args": args, "result": str(result)[:500]})
+
+    reply = agent_turn(session["message"], req.text, session["tools"], web_approve, web_log)
+
+    return {"reply": reply, "tool_calls": tool_calls}
