@@ -1,12 +1,15 @@
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Depends
+from fastapi.security import APIKeyHeader
 from tools import get_current_time, add_numbers, Sandbox, make_tools
-from config import SYSTEM_PROMPT
+from config import API_KEY, SYSTEM_PROMPT
 from pydantic import BaseModel
 import uuid
 import subprocess
 from contextlib import asynccontextmanager
 from agent import agent_turn
+import secrets
 
+api_key_header = APIKeyHeader(name="X-API-Key", auto_error=False)
 
 class AddRequest(BaseModel):
     num1: int
@@ -16,6 +19,9 @@ class MessageRequest(BaseModel):
     text: str
     allow_dangerous: bool = False
 
+def require_api_key(key: str | None = Depends(api_key_header)):
+    if key is None or not secrets.compare_digest(key, API_KEY):
+        raise HTTPException(status_code=401, detail="Invalid or missing API key")
 
 def cleanup_leftover_sandboxes():
     result = subprocess.run(
@@ -35,12 +41,14 @@ def cleanup_leftover_sandboxes():
 
 @asynccontextmanager
 async def lifespan(app):
+    if not API_KEY:
+        raise RuntimeError("AGENT_API_KEY is not set. Put it in .env before starting the server.")
     cleanup_leftover_sandboxes()
     yield
     for session in SESSIONS.values():
         session["sandbox"].stop()
 
-app = FastAPI(lifespan=lifespan)
+app = FastAPI(lifespan=lifespan, dependencies=[Depends(require_api_key)])
 SESSIONS = {}
 
 

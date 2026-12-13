@@ -27,6 +27,7 @@ dependencies = [
     { name = "fastapi", extra = ["standard"] },
     { name = "httpx" },
     { name = "ollama" },
+    { name = "python-dotenv" },
     { name = "rich" },
 ]
 
@@ -40,6 +41,7 @@ requires-dist = [
     { name = "fastapi", extras = ["standard"], specifier = ">=0.166.0" },
     { name = "httpx", specifier = ">=0.28.1" },
     { name = "ollama", specifier = ">=0.6.3" },
+    { name = "python-dotenv", specifier = ">=1.2.4" },
     { name = "rich", specifier = ">=15.0.0" },
 ]
 

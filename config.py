@@ -1,4 +1,8 @@
 from pathlib import Path
+import os
+from dotenv import load_dotenv
+
+load_dotenv()
 
 MODEL = "qwen2.5:7b"
 MAX_ROUNDS = 10
@@ -10,3 +14,4 @@ HEADERS = {"User-Agent":"my-learning-project"}
 SANDBOX_IMAGE = "python:3.12-slim"
 SANDBOX_TIMEOUT = 10
 SANDBOX_MEMORY = "256m"
+API_KEY = os.environ.get("AGENT_API_KEY")
