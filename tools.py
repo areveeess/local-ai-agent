@@ -18,7 +18,6 @@ import threading
 import queue
 
 
-
 # helper, not a tool: keeps all file access inside the workspace
 def safe_path(path: str) -> Path:
     p = (WORKSPACE / path).resolve()
@@ -195,7 +194,7 @@ class Sandbox:
         self.stop()
         self.start()
 
-    def run(self, code:str) -> str:
+    def run(self, code: str) -> str:
         if "\n" not in code and "\\n" in code:
             try:
                 ast.parse(code)
@@ -206,52 +205,51 @@ class Sandbox:
                     code = repaired
                 except SyntaxError:
                     pass
-    
+
         self.repl.stdin.write(json.dumps({"code": code}) + "\n")
         self.repl.stdin.flush()
-    
+
         try:
             line = self.output.get(timeout=SANDBOX_TIMEOUT)
         except queue.Empty:
             self.restart()
             return f"Stopped: the code ran for more than {SANDBOX_TIMEOUT} seconds. The Python session was restarted, so ALL variables, functions and imports are gone. Files in /work are still there. Re-run any setup you need, then try faster code or check for infinite loops."
-    
+
         if line == "":
             self.restart()
             return f"The Python process crashed, most likely because the code used more than {SANDBOX_MEMORY} of memory. The Python session was restarted, so ALL variables, functions and imports are gone. Files in /work are still there. Re-run any setup you need, then try code that uses less memory."
-    
+
         reply = json.loads(line)
-    
+
         output = reply["output"]
         if reply["error"]:
             output += reply["error"]
-    
+
         if not output.strip():
             return "Ran successfully (no output)."
-    
+
         if len(output) > 4000:
             output = output[:4000] + "\n[the output was cut off after 4000 characters]"
-    
+
         return output
-
-SANDBOX = Sandbox()
-
-def run_python(code:str) -> str:
-    """Run Python code in this session's isolated sandbox, like a notebook. Variables, functions and imports are KEPT between calls, so you can build on earlier code. The value of the last line is shown automatically (no print needed), and print() output comes back too. There is no internet, so don't try to download anything. The current folder (/work) is the same folder the file tools use: files made with write_file can be imported here, and files saved here show up in list_files. Use this for calculations, data processing or testing code."""
-    return SANDBOX.run(code)
-
 
 
 DANGEROUS = {"write_file", "run_python"}
 
-TOOLS = {
-    "add_numbers": add_numbers,
-    "read_file": read_file,
-    "get_current_time": get_current_time,
-    "list_files": list_files,
-    "search_wiki": search_wiki,
-    "get_wiki_page": get_wiki_page,
-    "write_file": write_file,
-    "append_file": append_file,
-    "run_python": run_python,
-}
+
+def make_tools(sandbox) -> dict:
+    def run_python(code: str) -> str:
+        """Run Python code in this session's isolated sandbox, like a notebook. Variables, functions and imports are KEPT between calls, so you can build on earlier code. The value of the last line is shown automatically (no print needed), and print() output comes back too. There is no internet, so don't try to download anything. The current folder (/work) is the same folder the file tools use: files made with write_file can be imported here, and files saved here show up in list_files. Use this for calculations, data processing or testing code."""
+        return sandbox.run(code)
+
+    return {
+        "add_numbers": add_numbers,
+        "read_file": read_file,
+        "get_current_time": get_current_time,
+        "list_files": list_files,
+        "search_wiki": search_wiki,
+        "get_wiki_page": get_wiki_page,
+        "write_file": write_file,
+        "append_file": append_file,
+        "run_python": run_python,
+    }

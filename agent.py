@@ -1,5 +1,5 @@
 from config import MAX_ROUNDS, SYSTEM_PROMPT, MODEL
-from tools import TOOLS, DANGEROUS, SANDBOX
+from tools import make_tools, DANGEROUS, Sandbox
 import ollama
 import json
 from rich.console import Console
@@ -13,9 +13,9 @@ console = Console()
 def fingerprints(names: str, args: dict) -> str:
     return f"{names}|{json.dumps(args, sort_keys=True)}"
 
-def run_tool(names: str, args: dict, approve) -> str:
+def run_tool(names: str, args: dict, tools: dict, approve) -> str:
     try:
-        func = TOOLS.get(names)
+        func = tools.get(names)
         if func is None:
             return "unknown tool"
 
@@ -27,7 +27,7 @@ def run_tool(names: str, args: dict, approve) -> str:
     except Exception as e:
         return "something went wrong: " + str(e)
 
-def agent_turn(message: list, user_text: str, approve, on_tool) -> str:
+def agent_turn(message: list, user_text: str, tools:dict, approve, on_tool) -> str:
     """Run the model and tools for ONE user message. Returns the final reply text."""
     message.append({"role": "user", "content": user_text})
 
@@ -38,7 +38,7 @@ def agent_turn(message: list, user_text: str, approve, on_tool) -> str:
         if rounds > MAX_ROUNDS:
             return "(stopped: too many rounds)"                  
 
-        b = ollama.chat(model=MODEL, messages=message, tools=list(TOOLS.values()))
+        b = ollama.chat(model=MODEL, messages=message, tools=list(tools.values()))
 
         if b["message"].get("tool_calls"):
             message.append(b["message"])
@@ -55,7 +55,7 @@ def agent_turn(message: list, user_text: str, approve, on_tool) -> str:
                     )
                 else:
                     seen.add(key)
-                    result = run_tool(names, args, approve)      
+                    result = run_tool(names, args, tools, approve)      
 
                 message.append({"role": "tool", "content": result, "tool_name": names})
                 on_tool(names, args, result)                     
@@ -69,6 +69,8 @@ def agent_turn(message: list, user_text: str, approve, on_tool) -> str:
 
 
 def main():
+    sandbox = Sandbox()
+    tools = make_tools(sandbox)
     message = [{"role": "system", "content": SYSTEM_PROMPT}]
     status = console.status("thinking...")
 
@@ -89,7 +91,7 @@ def main():
             shown = shown[:150] + " ..."
         console.print(f"[dim]tool: {escape(name)}  {escape(str(args))} -> {escape(shown)}[/]")
 
-    SANDBOX.start()
+    sandbox.start()
     try:
         while True:
             a = console.input("[bold green]> [/]")
@@ -100,12 +102,12 @@ def main():
 
             status.start()
             try:
-                reply = agent_turn(message, a, terminal_approve, terminal_log)
+                reply = agent_turn(message, a, tools, terminal_approve, terminal_log)
             finally:
                 status.stop()                                   
             console.print(Markdown(reply))
     finally:
-        SANDBOX.stop()
+        sandbox.stop()
 
 
 if __name__ == "__main__":
