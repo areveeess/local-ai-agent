@@ -1,7 +1,9 @@
 # Local AI Agent
 
-A tool-using AI agent harness built from scratch in Python. It runs fully on your own machine with [Ollama](https://ollama.com). No agent frameworks are used, only a hand-written agent loop, a plugin-style tool registry, **model-written code executed in isolated Docker containers**, a sandboxed file system, grounded Wikipedia research and human approval for destructive actions.
+A tool-using AI agent harness built from scratch in Python. It runs fully on your own machine with [Ollama](https://ollama.com), either as a terminal chat or as a **web API with separate sessions**. No agent frameworks are used, only a hand-written agent loop, a plugin-style tool registry, **model-written code executed in isolated Docker containers**, a sandboxed file system, grounded Wikipedia research and human approval for destructive actions.
 
+<!-- Record a short demo and uncomment the line below -->
+<!-- ![demo](demo.gif) -->
 
 ## Features
 
@@ -28,6 +30,9 @@ A tool-using AI agent harness built from scratch in Python. It runs fully on you
 - **Repeat-call detection.** The harness refuses to run the same tool with the same arguments twice in one question, which stops small models from looping.
 - **Terminal UI with [rich](https://github.com/Textualize/rich).** A coloured prompt, a "thinking..." spinner while the model works, dimmed tool logs, a highlighted approval prompt, and answers rendered as Markdown (bold, lists, code).
 - **Visible tool log.** Every tool call is shown with its arguments and result. Long results are shortened on screen, but the model still receives the full text.
+- **Web API with [FastAPI](https://fastapi.tiangolo.com/).** Create a session, send it messages, delete it. Each session has its own conversation, its own Docker sandbox and its own Python variables, so several users can work at once without seeing each other's state.
+- **One agent, two interfaces.** The terminal chat and the web API call the same `agent_turn()` function. Only the input, output and approval handling differ.
+- **No leftover containers.** Sandboxes are removed when a session is deleted, when the server stops or reloads, and (for anything left by a crash) the next time the server starts.
 - **Unit tests.** 14 pytest tests cover the sandbox, the file tools and the repeat detection. None of them need the LLM.
 
 ## How it works
@@ -55,15 +60,18 @@ flowchart TD
 3. If the model replies with `tool_calls`, the harness checks each call against the calls already made for this question. A new call goes to `run_tool()`, which looks the tool up by name in the `TOOLS` registry, asks for approval if it's dangerous, and runs it with `func(**args)`. The result is appended as a `tool` message.
 4. Steps 2–3 repeat until the model answers without a tool call, or the round limit (10) is reached.
 
-Adding a new tool takes two steps: write a function with type hints and a clear docstring in `tools.py`, then add it to `TOOLS`.
+All of this happens inside `agent_turn(message, user_text, tools, approve, on_tool)`, which returns the final reply as a string and never reads input or prints anything. The caller passes in two **callbacks**: `approve(name, args)` decides whether a dangerous tool may run, and `on_tool(name, args, result)` reports each tool call. The terminal's callbacks show a panel and ask `allow? (y/n)`. The web server's callbacks read a flag from the request and collect tool calls into the JSON response.
+
+Adding a new tool takes two steps: write a function with type hints and a clear docstring in `tools.py`, then add it to the dictionary in `make_tools()`.
 
 ### Project structure
 
 ```
 local-ai-agent/
 ├── config.py        # settings: model, round limit, paths, system prompt, sandbox limits
-├── tools.py         # safe_path helper, all 9 tools, sandbox start/stop, TOOLS registry, DANGEROUS set
-├── agent.py         # the harness: main() loop, run_tool(), fingerprints()
+├── tools.py         # safe_path helper, all 9 tools, the Sandbox class, make_tools(), DANGEROUS set
+├── agent.py         # agent_turn() (the agent loop), run_tool(), fingerprints(), and the terminal chat in main()
+├── server.py        # the FastAPI web API: sessions, messages, cleanup
 ├── repl.py          # the Python kernel that runs inside the sandbox container
 ├── test_tools.py    # tests for the sandbox and the tools
 ├── test_agent.py    # tests for repeat-call fingerprints
@@ -144,6 +152,39 @@ Before the kernel, small models often forgot to `print`. The tool said "printed 
 **Repairing one specific model mistake.**
 The model sometimes double-escapes its code, sending the characters `\` and `n` instead of real line breaks, so the whole function arrives as one broken line. `run_python` repairs this only when it's clearly the problem: the code has no real line breaks, contains `\n` as text, fails to parse, *and* parses correctly after the repair. A blind replace would break valid code like `print("a\nb")`. The repair lives in the harness, not in `repl.py`, so the kernel stays a simple "run what you're given" program.
 
+### Serving it over the web
+
+**The terminal version assumed one user, at one terminal.** Three things had to change before it could run behind a web server: the sandbox lived in single module-level variables (so every user would share one), the agent loop was mixed with `console.input()` and `console.print()` (a web request has no terminal), and approval was a terminal prompt (the person approving is in a browser).
+
+**One function for the thinking, callbacks for the rest.**
+The agent loop moved out of `main()` into `agent_turn()`, which takes the conversation and returns the reply. Anything that depends on *where* the user is gets passed in as a callback. In the terminal, the "thinking..." spinner can't be inside `agent_turn` (it's terminal-only), and it can't keep animating while an approval prompt waits for input, because the two fight over the screen. So `terminal_approve` is defined *inside* `main()`, where it can reach the spinner (a closure), and it pauses the spinner while asking.
+
+**From globals to a `Sandbox` class.**
+The container name, the `Popen` handle and the reply queue used to be module-level variables, so there could only ever be one sandbox. They're now attributes of a `Sandbox` object (`self.name`, `self.repl`, `self.output`) with `start`, `stop`, `restart` and `run` methods. Tested directly: two `Sandbox` objects running at once, with `x = 1` in one and `x = 2` in the other, each keeps its own value.
+
+**Per-session tools with a closure.**
+The `run_python` tool has to talk to *its own session's* sandbox, but the model calls tools by name from a dictionary. `make_tools(sandbox)` builds a new tools dictionary for each session, with an inner `run_python` that remembers the sandbox it was created with. The inner function must keep the name `run_python` and the full docstring, because Ollama builds the tool description the model sees from those.
+
+**Sessions.**
+`POST /sessions` creates a `Sandbox`, starts it, builds its tools, and stores them with a fresh message list under a random ID. `POST /sessions/{id}/messages` calls `agent_turn` with that session's conversation and tools. `DELETE /sessions/{id}` stops the sandbox. Unknown IDs get a `404`, not a crash. Tested over HTTP: one session's `x` stayed `42` across several requests while a second session had `x = 1`.
+
+**Cleaning up after every way the server can end.**
+`fastapi dev` restarts the server whenever a file is saved. In testing, that wiped the in-memory `SESSIONS` dictionary but left the Docker containers running, so they became orphans that nothing would ever delete. Cleanup now happens in three places:
+
+| How the session or server ends | What cleans up |
+|---|---|
+| a `DELETE` request | that session's sandbox is stopped |
+| Ctrl+C or a reload | FastAPI's `lifespan` stops every session's sandbox on shutdown |
+| a crash or a killed process | on the next startup, `lifespan` removes every container whose name starts with `agent-session-` |
+
+The shared name prefix is what lets the server find its own containers without touching anyone else's. I tested the startup cleanup by creating a fake orphan by hand (`docker run -d --name agent-session-test ...`) and starting the server: it was gone.
+
+**Validation for free.**
+Request bodies are Pydantic models with type hints. Sending `"hello"` where a number is expected gets a `422` with the field name and the reason, and the endpoint function never runs. The tools had to do this by hand (for example `int(num1)` in `add_numbers`), because the model's arguments don't go through this check.
+
+**Approval over HTTP, the simple version.**
+A browser can't answer `console.input()`, so each message request carries `allow_dangerous` (default `false`), and the web approval callback just returns it. In testing, a `run_python` call was refused when it was `false`, and the response showed why. This is only meaningful while the server is local: on the internet, an attacker would simply send `true` (see Limitations).
+
 ### Keeping the agent on track
 
 **Tool results can guide the model.**
@@ -193,7 +234,10 @@ These are things I've observed and haven't solved yet:
 - **Quotes in the question can break tool calls.** Asking to count the vowels in `"supercalifragilistic"` (with quotes) made the model produce a tool call that couldn't be read, so the reply was empty. The same question without quotes worked. The harness now shows a warning instead of printing nothing.
 - **Approval fatigue.** A permission prompt only helps if the user actually reads it. It's easy to press `y` on a bad write.
 - **Wrong tool choice.** The model sometimes uses `write_file` when `append_file` was the right tool.
-- **Single user, terminal only.** There's no persistent memory between sessions and no web interface yet.
+- **The web API is not safe to put on the internet yet.** There's no login, so anyone who could reach it could run code. The caller decides `allow_dangerous`, so the approval check protects nothing against a malicious client. There's no limit on how many sessions (and containers) can exist, and idle sessions never expire. It only listens on `127.0.0.1` for now.
+- **Sessions live in memory.** Restarting the server forgets every conversation (the cleanup removes their containers, and files in `workspace/` are kept).
+- **Each request waits for the whole answer.** A message can take 10 seconds or more, with no progress shown to the caller.
+- **One shared workspace.** Every session's sandbox mounts the same `workspace/` folder, so sessions are separate in memory but not in files.
 
 ## Setup
 
@@ -216,6 +260,18 @@ uv run agent.py
 ```
 
 Type `quit` to exit. The agent can only read and write files inside the `workspace/` folder, which also appears as `/work` inside the code sandbox. The sandbox container (and the Python kernel inside it) is created when the agent starts and deleted when it exits.
+
+**Run it as a web API instead:**
+```bash
+uv run fastapi dev server.py
+```
+Then open `http://127.0.0.1:8000/docs` to try every endpoint from your browser.
+
+| Endpoint | What it does |
+|---|---|
+| `POST /sessions` | creates a session with its own sandbox and returns its `session_id` |
+| `POST /sessions/{session_id}/messages` | takes `{"text": "...", "allow_dangerous": false}` and returns `{"reply": ..., "tool_calls": [...]}` |
+| `DELETE /sessions/{session_id}` | stops the session's sandbox and forgets the session |
 
 **Example prompts:**
 ```
@@ -250,10 +306,12 @@ uv run pytest
 - [x] A persistent Python kernel, so variables survive too and the last value is shown automatically (like Jupyter)
 - [x] Time limits and automatic restart for stuck or crashed code
 - [ ] Automated tests for the sandbox (they need Docker)
-- [ ] Web backend: submit tasks over HTTP
+- [x] Web API: sessions with their own conversation and sandbox, and cleanup of orphaned containers
+- [ ] Make the API safe to expose: an API key, a limit on sessions, and expiry for idle sessions
+- [ ] Approval that pauses and asks the person in the browser, instead of a flag in the request
 - [ ] Deploy to a cloud server, with a swappable model backend
 - [ ] Ask the model to cite which tool result each claim came from
 
 ## Built with
 
-Python · [Ollama](https://ollama.com) · [qwen2.5:7b](https://ollama.com/library/qwen2.5) · [httpx](https://www.python-httpx.org/) · [rich](https://github.com/Textualize/rich) · [Docker](https://www.docker.com/) · [pytest](https://pytest.org) · [uv](https://docs.astral.sh/uv/) · Wikipedia API
+Python · [Ollama](https://ollama.com) · [qwen2.5:7b](https://ollama.com/library/qwen2.5) · [httpx](https://www.python-httpx.org/) · [rich](https://github.com/Textualize/rich) · [Docker](https://www.docker.com/) · [FastAPI](https://fastapi.tiangolo.com/) · [pytest](https://pytest.org) · [uv](https://docs.astral.sh/uv/) · Wikipedia API
