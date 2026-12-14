@@ -30,7 +30,7 @@ def cleanup_leftover_sandboxes():
             "ps",
             "-aq",
             "--filter",
-            "name=agent-session-",
+            "name=agent-server-",
         ],
         capture_output=True,
         text= True,
@@ -72,7 +72,7 @@ def create_sessions():
     if len(SESSIONS)>=MAX_SESSIONS:
         raise HTTPException(status_code=429, detail= f"Too many requests. Session limit ({MAX_SESSIONS}) reached. Delete a session first, then retry.")
     session_id = uuid.uuid4().hex[:8]
-    sandbox = Sandbox(session_id = session_id)
+    sandbox = Sandbox(session_id = session_id, owner="server")
     sandbox.start()
     tools = make_tools(sandbox)
 
