@@ -1,13 +1,14 @@
 from fastapi import FastAPI, HTTPException, Depends
 from fastapi.security import APIKeyHeader
 from tools import get_current_time, add_numbers, Sandbox, make_tools
-from config import API_KEY, SYSTEM_PROMPT, MAX_SESSIONS
+from config import API_KEY, SYSTEM_PROMPT, MAX_SESSIONS,SESSION_IDLE_TIMEOUT
 from pydantic import BaseModel
 import uuid
 import subprocess
 from contextlib import asynccontextmanager
 from agent import agent_turn
 import secrets
+import time
 
 api_key_header = APIKeyHeader(name="X-API-Key", auto_error=False)
 
@@ -39,6 +40,17 @@ def cleanup_leftover_sandboxes():
     if ids:
         subprocess.run(["docker", "rm", "-f"] + ids, capture_output=True)
 
+def expire_idle_sessions():
+    now = time.monotonic()
+    expired = []
+    for session_id, session in SESSIONS.items():
+        if now-session["last_used"]> SESSION_IDLE_TIMEOUT:
+            expired.append(session_id)
+
+    for session_id in expired:                         
+        SESSIONS[session_id]["sandbox"].stop()
+        del SESSIONS[session_id]                         
+
 @asynccontextmanager
 async def lifespan(app):
     if not API_KEY:
@@ -69,6 +81,7 @@ def add(req: AddRequest):
 
 @app.post("/sessions")
 def create_sessions():
+    expire_idle_sessions()
     if len(SESSIONS)>=MAX_SESSIONS:
         raise HTTPException(status_code=429, detail= f"Too many requests. Session limit ({MAX_SESSIONS}) reached. Delete a session first, then retry.")
     session_id = uuid.uuid4().hex[:8]
@@ -80,6 +93,7 @@ def create_sessions():
         "message": [{"role": "system", "content": SYSTEM_PROMPT}],
         "sandbox": sandbox,
         "tools": tools,
+        "last_used": time.monotonic()
     }
 
     return {"session_id": session_id}
@@ -99,6 +113,7 @@ def send_message(session_id: str, req: MessageRequest):
     if session_id not in SESSIONS:
         raise HTTPException(status_code=404, detail="Session Not Found")
     session = SESSIONS[session_id]
+    session["last_used"] = time.monotonic()
 
     tool_calls = []                              
 
@@ -109,5 +124,6 @@ def send_message(session_id: str, req: MessageRequest):
         tool_calls.append({"name": name, "args": args, "result": str(result)[:500]})
 
     reply = agent_turn(session["message"], req.text, session["tools"], web_approve, web_log)
+    session["last_used"] = time.monotonic()
 
     return {"reply": reply, "tool_calls": tool_calls}
