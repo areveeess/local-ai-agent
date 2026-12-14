@@ -144,13 +144,14 @@ def append_file(path: str, content: str) -> str:
 
 
 class Sandbox:
-    def __init__(self):
-        self.name = None
+    def __init__(self, session_id = None):
+        if session_id is None:
+            session_id = uuid.uuid4().hex[:8]
+        self.name = f"agent-session-{session_id}"
         self.repl = None
         self.output = None
 
     def start(self):
-        self.name = f"agent-session-{uuid.uuid4().hex[:8]}"
         subprocess.run(
             [
                 "docker",

@@ -1,7 +1,7 @@
 from fastapi import FastAPI, HTTPException, Depends
 from fastapi.security import APIKeyHeader
 from tools import get_current_time, add_numbers, Sandbox, make_tools
-from config import API_KEY, SYSTEM_PROMPT
+from config import API_KEY, SYSTEM_PROMPT, MAX_SESSIONS
 from pydantic import BaseModel
 import uuid
 import subprocess
@@ -69,8 +69,10 @@ def add(req: AddRequest):
 
 @app.post("/sessions")
 def create_sessions():
+    if len(SESSIONS)>=MAX_SESSIONS:
+        raise HTTPException(status_code=429, detail= f"Too many requests. Session limit ({MAX_SESSIONS}) reached. Delete a session first, then retry.")
     session_id = uuid.uuid4().hex[:8]
-    sandbox = Sandbox()
+    sandbox = Sandbox(session_id = session_id)
     sandbox.start()
     tools = make_tools(sandbox)
 
