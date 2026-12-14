@@ -32,7 +32,9 @@ A tool-using AI agent harness built from scratch in Python. It runs fully on you
 - **Visible tool log.** Every tool call is shown with its arguments and result. Long results are shortened on screen, but the model still receives the full text.
 - **Web API with [FastAPI](https://fastapi.tiangolo.com/).** Create a session, send it messages, delete it. Each session has its own conversation, its own Docker sandbox and its own Python variables, so several users can work at once without seeing each other's state.
 - **One agent, two interfaces.** The terminal chat and the web API call the same `agent_turn()` function. Only the input, output and approval handling differ.
-- **No leftover containers.** Sandboxes are removed when a session is deleted, when the server stops or reloads, and (for anything left by a crash) the next time the server starts.
+- **Protected API.** Every endpoint needs an API key in the `X-API-Key` header, and the server refuses to start at all if no key is configured.
+- **Resource limits for sessions.** Only a fixed number of sessions (and so containers) can exist at once, and sessions that sit idle are reclaimed so abandoned ones can't hold the slots forever.
+- **No leftover containers.** Sandboxes are removed when a session is deleted, when the server stops or reloads, and (for anything left by a crash) the next time the server starts. Containers are named after their owner and session (`agent-server-<session id>`, `agent-cli-<id>`), so the server only ever cleans up its own.
 - **Unit tests.** 14 pytest tests cover the sandbox, the file tools and the repeat detection. None of them need the LLM.
 
 ## How it works
@@ -68,14 +70,15 @@ Adding a new tool takes two steps: write a function with type hints and a clear 
 
 ```
 local-ai-agent/
-├── config.py        # settings: model, round limit, paths, system prompt, sandbox limits
+├── config.py        # settings: model, round limit, paths, system prompt, sandbox and session limits, API key (read from .env)
 ├── tools.py         # safe_path helper, all 9 tools, the Sandbox class, make_tools(), DANGEROUS set
 ├── agent.py         # agent_turn() (the agent loop), run_tool(), fingerprints(), and the terminal chat in main()
 ├── server.py        # the FastAPI web API: sessions, messages, cleanup
 ├── repl.py          # the Python kernel that runs inside the sandbox container
 ├── test_tools.py    # tests for the sandbox and the tools
 ├── test_agent.py    # tests for repeat-call fingerprints
-└── workspace/       # the only folder the agent can read and write
+├── workspace/       # the only folder the agent can read and write
+└── .env             # your API key (ignored by git, never committed)
 ```
 
 ## Design decisions
@@ -175,15 +178,43 @@ The `run_python` tool has to talk to *its own session's* sandbox, but the model 
 |---|---|
 | a `DELETE` request | that session's sandbox is stopped |
 | Ctrl+C or a reload | FastAPI's `lifespan` stops every session's sandbox on shutdown |
-| a crash or a killed process | on the next startup, `lifespan` removes every container whose name starts with `agent-session-` |
+| a crash or a killed process | on the next startup, `lifespan` removes every container whose name starts with `agent-server-` |
 
-The shared name prefix is what lets the server find its own containers without touching anyone else's. I tested the startup cleanup by creating a fake orphan by hand (`docker run -d --name agent-session-test ...`) and starting the server: it was gone.
+I tested the startup cleanup by creating a fake orphan by hand (`docker run -d --name <prefix>-test ...`) and starting the server: it was gone.
+
+**Put the information you'll need later into the name.**
+At first, every container was called `agent-session-<random id>`, and that caused two problems:
+- **You couldn't tell which session a container belonged to.** The API returned one ID and Docker showed a different one, because `Sandbox` generated its own. Now `Sandbox(session_id=..., owner=...)` takes the session's ID, so `docker ps` shows `agent-server-46e8e08f` for session `46e8e08f`. Both arguments default to the safe choice (`None` means "generate one", and the owner defaults to `"cli"`), so the terminal agent still just calls `Sandbox()`. The default is `None` and the ID is generated *inside* `__init__`, because a default like `uuid.uuid4()` in the `def` line would be computed only once and every sandbox would get the same name.
+- **The server's startup cleanup killed the terminal agent's sandbox.** Both programs used the same prefix, so starting the server while `agent.py` was running would remove the terminal agent's container. Now the prefix records the owner (`agent-server-` or `agent-cli-`), and the cleanup only matches its own. Tested by starting `agent.py`, then the server: the `agent-cli-...` container survived.
+
+The name is also set **once**, in `__init__`. An earlier version picked a new name in `start()`, so a timeout restart gave the session a different container name. Now, after a restart, Docker shows a brand-new container ID but the **same** name: one session, one identity, however many restarts.
 
 **Validation for free.**
 Request bodies are Pydantic models with type hints. Sending `"hello"` where a number is expected gets a `422` with the field name and the reason, and the endpoint function never runs. The tools had to do this by hand (for example `int(num1)` in `add_numbers`), because the model's arguments don't go through this check.
 
 **Approval over HTTP, the simple version.**
 A browser can't answer `console.input()`, so each message request carries `allow_dangerous` (default `false`), and the web approval callback just returns it. In testing, a `run_python` call was refused when it was `false`, and the response showed why. This is only meaningful while the server is local: on the internet, an attacker would simply send `true` (see Limitations).
+
+### Making the API safer to run
+
+**An API key on every endpoint, and fail closed.**
+The key is read from `.env` (which is in `.gitignore`), and checked by a FastAPI dependency attached to the **whole app** with `FastAPI(dependencies=[...])`, so an endpoint added later can't be left unprotected by forgetting it. The comparison uses `secrets.compare_digest` instead of `==`, which takes the same time however many characters match, so an attacker can't guess the key one character at a time by measuring response times. If no key is configured, the server **refuses to start** instead of running unprotected: a missing setting should be a loud error, not a silently open door. Tested: no key and a wrong key both get `401` (and no container is created), the right key works, and renaming `.env` stops the server at startup.
+
+**A limit on sessions.**
+Every session is a running container, so a buggy client or a leaked key could start hundreds and run the machine out of memory. `POST /sessions` now returns `429 Too Many Requests` once `MAX_SESSIONS` exist. Two details matter:
+- The check runs **before** the sandbox starts. Checking after would start a container and then refuse the request, leaving an orphan that no session tracks.
+- It uses `>=`, not `==`. If the count ever got past the limit (see the race in Limitations), `==` would stop blocking entirely.
+
+Tested: three sessions are created, the fourth gets `429`, `docker ps` shows exactly three containers, and deleting one frees a slot.
+
+**Idle sessions expire.**
+The limit created a new problem: a client that creates sessions and disappears holds the slots forever. Each session now records when it was last used, and sessions idle longer than `SESSION_IDLE_TIMEOUT` are stopped and removed.
+- **Lazy, not background.** The sweep runs at the start of `POST /sessions`, exactly when a free slot is needed, and *before* the limit check (otherwise a full server would refuse the request before freeing anything). A background thread would free memory sooner, but it would change `SESSIONS` while request threads are reading it.
+- **`time.monotonic()`, not the clock.** Wall-clock time can jump (clock sync, daylight saving), which could make an idle time negative. Monotonic time only goes up, so the difference between two readings is always the real elapsed time.
+- **Refreshed at both ends of a message.** A model turn can take a minute, so `last_used` is updated when the request arrives and again when it finishes. Otherwise a session that was idle for a while and then started a long turn could be swept while it was working.
+- **Collect, then delete.** Deleting from a dict while looping over it raises an error, so the sweep first collects the expired IDs, then deletes them.
+
+While building it, I wrote the subtraction backwards (`last_used - now`). It's always negative, so nothing ever expired, and the code ran without any error. The test caught it. With a 60-second timeout: create A and B, use A after 40 seconds, wait 30 more, then create C. B was removed (its ID now gets `404`), and A survived despite being older than the timeout, because it had been used recently.
 
 ### Keeping the agent on track
 
@@ -234,7 +265,15 @@ These are things I've observed and haven't solved yet:
 - **Quotes in the question can break tool calls.** Asking to count the vowels in `"supercalifragilistic"` (with quotes) made the model produce a tool call that couldn't be read, so the reply was empty. The same question without quotes worked. The harness now shows a warning instead of printing nothing.
 - **Approval fatigue.** A permission prompt only helps if the user actually reads it. It's easy to press `y` on a bad write.
 - **Wrong tool choice.** The model sometimes uses `write_file` when `append_file` was the right tool.
-- **The web API is not safe to put on the internet yet.** There's no login, so anyone who could reach it could run code. The caller decides `allow_dangerous`, so the approval check protects nothing against a malicious client. There's no limit on how many sessions (and containers) can exist, and idle sessions never expire. It only listens on `127.0.0.1` for now.
+- **The web API is not ready for the internet yet.** It now has an API key, a session limit and idle expiry, but:
+  - the caller still decides `allow_dangerous`, so anyone with the key can run code without approval
+  - there's one shared key, not per-user accounts
+  - the key travels in plain text unless the server is behind HTTPS
+  - the `/docs` pages open without a key (they show the endpoints, not data)
+
+  It only listens on `127.0.0.1` for now.
+- **The session limit has a race condition.** FastAPI runs these endpoints in a thread pool, so two requests arriving together can both pass the check and go one over the limit. The fix is a `threading.Lock` around "check and reserve a slot".
+- **Expiry is lazy.** An idle session is only removed when someone creates a new session. Until then, its container keeps using memory, and it still answers messages.
 - **Sessions live in memory.** Restarting the server forgets every conversation (the cleanup removes their containers, and files in `workspace/` are kept).
 - **Each request waits for the whole answer.** A message can take 10 seconds or more, with no progress shown to the caller.
 - **One shared workspace.** Every session's sandbox mounts the same `workspace/` folder, so sessions are separate in memory but not in files.
@@ -262,16 +301,27 @@ uv run agent.py
 Type `quit` to exit. The agent can only read and write files inside the `workspace/` folder, which also appears as `/work` inside the code sandbox. The sandbox container (and the Python kernel inside it) is created when the agent starts and deleted when it exits.
 
 **Run it as a web API instead:**
+
+First create a file called `.env` in the project folder with a long random key. You can generate one with:
+```bash
+uv run python -c "import secrets; print(secrets.token_urlsafe(32))"
+```
+```
+AGENT_API_KEY=paste-the-generated-key-here
+```
+`.env` is in `.gitignore`, so the key is never committed. Then start the server:
 ```bash
 uv run fastapi dev server.py
 ```
-Then open `http://127.0.0.1:8000/docs` to try every endpoint from your browser.
+Open `http://127.0.0.1:8000/docs`, click **Authorize**, paste your key, and try every endpoint from your browser. Other clients send the key in an `X-API-Key` header. The session limit and idle timeout are `MAX_SESSIONS` and `SESSION_IDLE_TIMEOUT` in `config.py`.
 
 | Endpoint | What it does |
 |---|---|
-| `POST /sessions` | creates a session with its own sandbox and returns its `session_id` |
+| `POST /sessions` | creates a session with its own sandbox and returns its `session_id` (`429` if the session limit is reached) |
 | `POST /sessions/{session_id}/messages` | takes `{"text": "...", "allow_dangerous": false}` and returns `{"reply": ..., "tool_calls": [...]}` |
 | `DELETE /sessions/{session_id}` | stops the session's sandbox and forgets the session |
+
+Every endpoint returns `401` without a valid key, and an unknown or expired `session_id` returns `404`.
 
 **Example prompts:**
 ```
@@ -307,11 +357,15 @@ uv run pytest
 - [x] Time limits and automatic restart for stuck or crashed code
 - [ ] Automated tests for the sandbox (they need Docker)
 - [x] Web API: sessions with their own conversation and sandbox, and cleanup of orphaned containers
-- [ ] Make the API safe to expose: an API key, a limit on sessions, and expiry for idle sessions
+- [x] API key on every endpoint, failing closed when no key is set
+- [x] A limit on concurrent sessions, and expiry for idle ones
+- [x] Containers named by owner and session, so the server only cleans up its own
+- [ ] A lock so the session limit can't be passed by simultaneous requests
 - [ ] Approval that pauses and asks the person in the browser, instead of a flag in the request
-- [ ] Deploy to a cloud server, with a swappable model backend
+- [ ] A swappable model backend (local Ollama or a hosted API, chosen by config)
+- [ ] Deploy to a cloud server behind HTTPS
 - [ ] Ask the model to cite which tool result each claim came from
 
 ## Built with
 
-Python · [Ollama](https://ollama.com) · [qwen2.5:7b](https://ollama.com/library/qwen2.5) · [httpx](https://www.python-httpx.org/) · [rich](https://github.com/Textualize/rich) · [Docker](https://www.docker.com/) · [FastAPI](https://fastapi.tiangolo.com/) · [pytest](https://pytest.org) · [uv](https://docs.astral.sh/uv/) · Wikipedia API
+Python · [Ollama](https://ollama.com) · [qwen2.5:7b](https://ollama.com/library/qwen2.5) · [httpx](https://www.python-httpx.org/) · [rich](https://github.com/Textualize/rich) · [Docker](https://www.docker.com/) · [FastAPI](https://fastapi.tiangolo.com/) · [python-dotenv](https://pypi.org/project/python-dotenv/) · [pytest](https://pytest.org) · [uv](https://docs.astral.sh/uv/) · Wikipedia API
