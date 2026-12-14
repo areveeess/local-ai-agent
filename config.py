@@ -4,7 +4,7 @@ from dotenv import load_dotenv
 
 load_dotenv()
 
-MODEL = "qwen2.5:7b"
+MODEL = os.environ.get("LLM_MODEL","qwen2.5:7b")
 MAX_ROUNDS = 10
 HERE = Path(__file__).parent
 WORKSPACE = (HERE)/"workspace"
@@ -17,3 +17,5 @@ SANDBOX_MEMORY = "256m"
 API_KEY = os.environ.get("AGENT_API_KEY")
 MAX_SESSIONS = 3
 SESSION_IDLE_TIMEOUT = 60
+LLM_BASE_URL = os.environ.get("LLM_BASE_URL","http://localhost:11434/v1")
+LLM_API_KEY = os.environ.get("LLM_API_KEY","ollama")

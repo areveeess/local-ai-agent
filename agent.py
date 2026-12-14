@@ -1,6 +1,6 @@
 from config import MAX_ROUNDS, SYSTEM_PROMPT, MODEL
 from tools import make_tools, DANGEROUS, Sandbox
-import ollama
+from llm import client, function_to_schema
 import json
 from rich.console import Console
 from rich.markdown import Markdown
@@ -10,8 +10,10 @@ from rich.panel import Panel
 
 console = Console()
 
+
 def fingerprints(names: str, args: dict) -> str:
     return f"{names}|{json.dumps(args, sort_keys=True)}"
+
 
 def run_tool(names: str, args: dict, tools: dict, approve) -> str:
     try:
@@ -20,31 +22,44 @@ def run_tool(names: str, args: dict, tools: dict, approve) -> str:
             return "unknown tool"
 
         if names in DANGEROUS and not approve(names, args):
-            return ("The user chose not to allow this. Don't retry it. "
-                    "Ask the user what they'd like to do instead.")
+            return (
+                "The user chose not to allow this. Don't retry it. "
+                "Ask the user what they'd like to do instead."
+            )
 
         return str(func(**args))
     except Exception as e:
         return "something went wrong: " + str(e)
 
-def agent_turn(message: list, user_text: str, tools:dict, approve, on_tool) -> str:
+
+def agent_turn(message: list, user_text: str, tools: dict, approve, on_tool) -> str:
     """Run the model and tools for ONE user message. Returns the final reply text."""
     message.append({"role": "user", "content": user_text})
 
     rounds = 0
     seen = set()
+    schemas = [function_to_schema(f) for f in tools.values()]
     while True:
         rounds = rounds + 1
         if rounds > MAX_ROUNDS:
-            return "(stopped: too many rounds)"                  
+            return "(stopped: too many rounds)"
 
-        b = ollama.chat(model=MODEL, messages=message, tools=list(tools.values()))
+        response = client.chat.completions.create(
+            model=MODEL, messages=message, tools=schemas
+        )
+        msg = response.choices[0].message
 
-        if b["message"].get("tool_calls"):
-            message.append(b["message"])
-            for x in b["message"]["tool_calls"]:
-                names = x["function"]["name"]
-                args = x["function"]["arguments"]
+        if msg.tool_calls:
+            message.append(msg.model_dump(exclude_none=True))
+            for x in msg.tool_calls:
+                names = x.function.name
+                try:
+                    args = json.loads(x.function.arguments or {})
+                except json.JSONDecodeError:
+                    result = "Your arguments were not valid JSON. Call the tool again with valid JSON arguments."
+                    message.append({"role": "tool", "content": result, "tool_call_id": x.id})
+                    on_tool(names, {}, result)
+                    continue 
                 key = fingerprints(names, args)
                 if key in seen:
                     result = (
@@ -55,17 +70,16 @@ def agent_turn(message: list, user_text: str, tools:dict, approve, on_tool) -> s
                     )
                 else:
                     seen.add(key)
-                    result = run_tool(names, args, tools, approve)      
+                    result = run_tool(names, args, tools, approve)
 
-                message.append({"role": "tool", "content": result, "tool_name": names})
-                on_tool(names, args, result)                     
+                message.append({"role": "tool", "content": result, "tool_call_id": x.id})
+                on_tool(names, args, result)
         else:
-            content = b["message"]["content"]
+            content = msg.content or ""
             message.append({"role": "assistant", "content": content})
             if not content.strip():
                 return "(the model returned an empty reply, try rephrasing)"
-            return content                                       
-    
+            return content
 
 
 def main():
@@ -75,21 +89,27 @@ def main():
     status = console.status("thinking...")
 
     def terminal_approve(name, args) -> bool:
-        status.stop()                                            
+        status.stop()
         if name == "run_python":
-            console.print(Panel(Syntax(args["code"], "python", line_numbers=True),
-                                title="run_python wants to run this code"))
+            console.print(
+                Panel(
+                    Syntax(args["code"], "python", line_numbers=True),
+                    title="run_python wants to run this code",
+                )
+            )
         else:
             console.print(f"[bold yellow]tool: {escape(name)} : {escape(str(args))}[/]")
         answer = console.input("[bold yellow]allow? (y/n): [/]")
-        status.start()                                           
+        status.start()
         return answer.strip().lower() == "y"
 
     def terminal_log(name, args, result):
         shown = str(result)
         if len(shown) > 150:
             shown = shown[:150] + " ..."
-        console.print(f"[dim]tool: {escape(name)}  {escape(str(args))} -> {escape(shown)}[/]")
+        console.print(
+            f"[dim]tool: {escape(name)}  {escape(str(args))} -> {escape(shown)}[/]"
+        )
 
     sandbox.start()
     try:
@@ -104,7 +124,7 @@ def main():
             try:
                 reply = agent_turn(message, a, tools, terminal_approve, terminal_log)
             finally:
-                status.stop()                                   
+                status.stop()
             console.print(Markdown(reply))
     finally:
         sandbox.stop()

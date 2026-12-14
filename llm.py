@@ -1,4 +1,6 @@
 import inspect
+from config import LLM_API_KEY, LLM_BASE_URL
+from openai import OpenAI
 
 TYPE_MAP = {
     str: "string",
@@ -29,3 +31,5 @@ def function_to_schema(func) -> dict:
             },
         },
     }
+
+client= OpenAI(base_url=LLM_BASE_URL , api_key=LLM_API_KEY)
