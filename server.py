@@ -9,6 +9,7 @@ from contextlib import asynccontextmanager
 from agent import agent_turn
 import secrets
 import time
+import threading
 
 api_key_header = APIKeyHeader(name="X-API-Key", auto_error=False)
 
@@ -62,6 +63,7 @@ async def lifespan(app):
 
 app = FastAPI(lifespan=lifespan, dependencies=[Depends(require_api_key)], docs_url=None if HIDE_DOCS else "/docs", redoc_url= None if HIDE_DOCS else "/redoc", openapi_url=None if HIDE_DOCS else "/openapi.json", )
 SESSIONS = {}
+SESSIONS_LOCK = threading.Lock()
 
 
 @app.get("/hello")
@@ -81,39 +83,42 @@ def add(req: AddRequest):
 
 @app.post("/sessions")
 def create_sessions():
-    expire_idle_sessions()
-    if len(SESSIONS)>=MAX_SESSIONS:
-        raise HTTPException(status_code=429, detail= f"Too many requests. Session limit ({MAX_SESSIONS}) reached. Delete a session first, then retry.")
-    session_id = uuid.uuid4().hex[:8]
-    sandbox = Sandbox(session_id = session_id, owner="server")
-    sandbox.start()
-    tools = make_tools(sandbox)
+    with SESSIONS_LOCK:
+        expire_idle_sessions()
+        if len(SESSIONS)>=MAX_SESSIONS:
+            raise HTTPException(status_code=429, detail= f"Too many requests. Session limit ({MAX_SESSIONS}) reached. Delete a session first, then retry.")
+        session_id = uuid.uuid4().hex[:8]
+        sandbox = Sandbox(session_id = session_id, owner="server")
+        sandbox.start()
+        tools = make_tools(sandbox)
 
-    SESSIONS[session_id] = {
-        "message": [{"role": "system", "content": SYSTEM_PROMPT}],
-        "sandbox": sandbox,
-        "tools": tools,
-        "last_used": time.monotonic()
-    }
+        SESSIONS[session_id] = {
+            "message": [{"role": "system", "content": SYSTEM_PROMPT}],
+            "sandbox": sandbox,
+            "tools": tools,
+            "last_used": time.monotonic()
+        }
 
-    return {"session_id": session_id}
+        return {"session_id": session_id}
 
 
 @app.delete("/sessions/{session_id}")
 def delete_session(session_id: str):
-    if session_id not in SESSIONS:
-        raise HTTPException(status_code=404, detail="Session Not Found")
+    with SESSIONS_LOCK:
+        if session_id not in SESSIONS:
+            raise HTTPException(status_code=404, detail="Session Not Found")
 
-    SESSIONS[session_id]["sandbox"].stop()
-    del SESSIONS[session_id]
+        SESSIONS[session_id]["sandbox"].stop()
+        del SESSIONS[session_id]
     return {"deleted": session_id}
 
 @app.post("/sessions/{session_id}/messages")
 def send_message(session_id: str, req: MessageRequest):
-    if session_id not in SESSIONS:
-        raise HTTPException(status_code=404, detail="Session Not Found")
-    session = SESSIONS[session_id]
-    session["last_used"] = time.monotonic()
+    with SESSIONS_LOCK:
+        if session_id not in SESSIONS:
+            raise HTTPException(status_code=404, detail="Session Not Found")
+        session = SESSIONS[session_id]
+        session["last_used"] = time.monotonic()
 
     tool_calls = []                              
 
