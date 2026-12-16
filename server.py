@@ -1,7 +1,7 @@
 from fastapi import FastAPI, HTTPException, Depends
 from fastapi.security import APIKeyHeader
 from tools import get_current_time, add_numbers, Sandbox, make_tools
-from config import API_KEY, SYSTEM_PROMPT, MAX_SESSIONS,SESSION_IDLE_TIMEOUT
+from config import API_KEY, SYSTEM_PROMPT, MAX_SESSIONS,SESSION_IDLE_TIMEOUT, HIDE_DOCS
 from pydantic import BaseModel
 import uuid
 import subprocess
@@ -60,7 +60,7 @@ async def lifespan(app):
     for session in SESSIONS.values():
         session["sandbox"].stop()
 
-app = FastAPI(lifespan=lifespan, dependencies=[Depends(require_api_key)])
+app = FastAPI(lifespan=lifespan, dependencies=[Depends(require_api_key)], docs_url=None if HIDE_DOCS else "/docs", redoc_url= None if HIDE_DOCS else "/redoc", openapi_url=None if HIDE_DOCS else "/openapi.json", )
 SESSIONS = {}
 
 

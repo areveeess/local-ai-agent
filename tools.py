@@ -6,6 +6,7 @@ from config import (
     SANDBOX_TIMEOUT,
     SANDBOX_IMAGE,
     HERE,
+    SANDBOX_PIDS
 )
 from pathlib import Path
 from datetime import datetime
@@ -172,6 +173,8 @@ class Sandbox:
                 self.name,
                 "--network",
                 "none",
+                "--pids-limit",
+                SANDBOX_PIDS,
                 "--memory",
                 SANDBOX_MEMORY,
                 "-w",
