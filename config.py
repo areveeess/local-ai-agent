@@ -21,3 +21,5 @@ SESSION_IDLE_TIMEOUT = 600
 LLM_BASE_URL = os.environ.get("LLM_BASE_URL","http://localhost:11434/v1")
 LLM_API_KEY = os.environ.get("LLM_API_KEY","ollama")
 SANDBOX_PIDS = "64"
+LLM_TIMEOUT = float(os.environ.get("LLM_TIMEOUT","60"))
+LLM_MAX_RETRIES = int(os.environ.get("LLM_MAX_RETRIES","2"))

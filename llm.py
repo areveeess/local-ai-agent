@@ -1,5 +1,5 @@
 import inspect
-from config import LLM_API_KEY, LLM_BASE_URL
+from config import LLM_API_KEY, LLM_BASE_URL, LLM_MAX_RETRIES, LLM_TIMEOUT
 from openai import OpenAI
 
 TYPE_MAP = {
@@ -32,4 +32,4 @@ def function_to_schema(func) -> dict:
         },
     }
 
-client= OpenAI(base_url=LLM_BASE_URL , api_key=LLM_API_KEY)
+client= OpenAI(base_url=LLM_BASE_URL , api_key=LLM_API_KEY, timeout=LLM_TIMEOUT, max_retries=LLM_MAX_RETRIES )
