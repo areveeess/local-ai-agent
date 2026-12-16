@@ -33,6 +33,45 @@ def _read_lines(proc, q):
         q.put(line)
     q.put("")
 
+def get_wiki_page(title: str, focus: str = "") -> str:
+    """reads the Wikipedia page, using a title from search_wiki, focus is optional: a specific name or keyword to jump to in a long page (e.g. a character's name). Avoid common words."""
+    response = httpx.get(
+        URL,
+        params={
+            "action": "query",
+            "prop": "extracts",
+            "explaintext": 1,
+            "redirects": 1,
+            "titles": title,
+            "format": "json",
+        },
+        headers=HEADERS,
+    )
+    data = response.json()
+    redirects = data["query"].get("redirects", [])
+    page = list(data["query"]["pages"].values())[0]
+    result = page.get("extract")
+    if not (result):
+         raise ValueError(
+            f"There is no Wikipedia page titled '{title}'. "
+            "Use one of the exact titles from search_wiki's results, "
+            "or call search_wiki again with different keywords."
+        )
+    idx = -1
+    if redirects:
+        fragment = redirects[0].get("tofragment")
+        if fragment:
+            idx = result.find(f"= {fragment} =")
+            if idx == -1:
+                idx = result.find(f"\n{fragment} (")
+    if idx == -1 and focus:
+        idx = result.lower().find(focus.lower())
+    if idx != -1:
+        return result[max(0, idx - 500) : idx + 3500]
+    else:
+        if (focus):
+            return f"'{focus}' was not found on this page. Here is the start of the page instead:\n" + result[:4000]
+        return result[:4000]
 
 def search_wiki(topic: str) -> str:
     """use this first to search for pages about peoples, places, or things on wikipedia and find titles. use short keywords, not questions. If the topic is an exact page title, the page content comes back directly. Otherwise, you get a list of titles and must call get_wiki_page before answering."""
@@ -62,41 +101,7 @@ def search_wiki(topic: str) -> str:
     )
 
 
-def get_wiki_page(title: str, focus: str = "") -> str:
-    """reads the Wikipedia page, using a title from search_wiki, focus is optional: a specific name or keyword to jump to in a long page (e.g. a character's name). Avoid common words."""
-    response = httpx.get(
-        URL,
-        params={
-            "action": "query",
-            "prop": "extracts",
-            "explaintext": 1,
-            "redirects": 1,
-            "titles": title,
-            "format": "json",
-        },
-        headers=HEADERS,
-    )
-    data = response.json()
-    redirects = data["query"].get("redirects", [])
-    page = list(data["query"]["pages"].values())[0]
-    result = page.get("extract")
-    if not (result):
-        raise ValueError(f"{title} not found")
-    idx = -1
-    if redirects:
-        fragment = redirects[0].get("tofragment")
-        if fragment:
-            idx = result.find(f"= {fragment} =")
-            if idx == -1:
-                idx = result.find(f"\n{fragment} (")
-    if idx == -1 and focus:
-        idx = result.lower().find(focus.lower())
-    if idx != -1:
-        return result[max(0, idx - 500) : idx + 3500]
-    else:
-        if (focus):
-            return f"'{focus}' was not found on this page. Here is the start of the page instead:\n" + result[:4000]
-        return result[:4000]
+
 
 
 def get_current_time() -> str:

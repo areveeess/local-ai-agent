@@ -111,6 +111,7 @@ def main():
             f"[dim]tool: {escape(name)}  {escape(str(args))} -> {escape(shown)}[/]"
         )
 
+    console.print(f"[dim]model: {escape(MODEL)}[/]")
     sandbox.start()
     try:
         while True:
