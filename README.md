@@ -1,5 +1,7 @@
 # Local AI Agent
 
+[![tests](https://github.com/areveeess/local-ai-agent/actions/workflows/tests.yml/badge.svg)](https://github.com/areveeess/local-ai-agent/actions/workflows/tests.yml)
+
 A tool-using AI agent harness built from scratch in Python. It runs either fully on your own machine with [Ollama](https://ollama.com) or on a hosted model (tested on [Groq](https://groq.com)), switched by configuration alone, and works as a terminal chat or as a **web API with separate sessions**. No agent frameworks are used, only a hand-written agent loop, a plugin-style tool registry, **model-written code executed in isolated Docker containers**, a sandboxed file system, grounded Wikipedia research and human approval for destructive actions.
 
 <!-- Record a short demo and uncomment the line below -->
@@ -115,6 +117,9 @@ Models sometimes send numbers as strings (`"48213"`), invent tool names, or inve
 | using up all the RAM | `--memory 256m` | `[0] * 10**9` crashes the kernel; the harness detects it, restarts, and the next call (`2 + 2`) returns `4` |
 | running forever | a time limit on waiting for the kernel's reply | `while True: pass` is stopped after 10 seconds, the kernel restarts, and the agent never freezes |
 | leftover containers | `docker rm -f` in a `finally` block, and before every restart | after `quit`, Ctrl+C or a restart, `docker ps` shows at most the one current container |
+| a fork bomb (code that starts processes until the machine can't start any more) | `--pids-limit 64` | starting 100 `sleep` processes fails with `BlockingIOError: Resource temporarily unavailable`, and the same kernel still answers `2 + 2` afterwards |
+| one session slowing down every other | `--cpus 1` | |
+| extra Linux permissions inside the container | `--cap-drop ALL` and `--security-opt no-new-privileges` | `x = 42` then `x * 2` still gives `84`, so the kernel doesn't need any of them |
 
 **How the sandbox evolved: one container per call, then per session, then a kernel.**
 1. **A throwaway container per call** (`docker run --rm`). Safe and simple, but anything the model made was gone by the next call, so it kept calling functions it had defined earlier and getting `NameError`s.
@@ -299,6 +304,9 @@ I tried streaming with `stream=True`. It works, but tool calls arrive in one chu
 **Tests that don't need the LLM.**
 The model is unpredictable, so the parts that must never break are tested directly with pytest. File-tool tests use pytest's `tmp_path` fixture and `monkeypatch` to point the workspace at a fresh temporary folder, so tests never touch real files and never leave anything behind.
 
+**CI caught a bug my laptop never could.**
+GitHub Actions runs the tests on a clean Linux machine on every push. The first real run failed one test: it checked that `safe_path("C:/Windows/win.ini")` is blocked. On Windows that's an absolute path. On Linux there are no drive letters, so it's a *relative* path to a folder called `C:` inside the workspace, and allowing it is correct. `safe_path` was fine; the test had a Windows-only idea of what an absolute path looks like, and my server would run on Linux. The test now builds a real absolute path on any OS with `Path(__file__).resolve()` (the test file itself, which sits outside the workspace). An earlier run failed for a different reason: `astral-sh/setup-uv@v10` doesn't exist, because that action only publishes exact version tags. It's pinned to an exact version now, which is also safer: a short tag can be moved to point at new code, so pinning controls exactly which third-party code runs in my pipeline.
+
 ## Limitations
 
 These are things I've observed and haven't solved yet:
@@ -321,7 +329,7 @@ These are things I've observed and haven't solved yet:
   - the caller still decides `allow_dangerous`, so anyone with the key can run code without approval
   - there's one shared key, not per-user accounts
   - the key travels in plain text unless the server is behind HTTPS
-  - the `/docs` pages open without a key (they show the endpoints, not data)
+  - the `/docs` pages open without a key locally (set `HIDE_DOCS=true` to remove them, as a public server should)
 
   It only listens on `127.0.0.1` for now.
 - **The session limit has a race condition.** FastAPI runs these endpoints in a thread pool, so two requests arriving together can both pass the check and go one over the limit. The fix is a `threading.Lock` around "check and reserve a slot".
@@ -373,7 +381,7 @@ AGENT_API_KEY=paste-the-generated-key-here
 ```bash
 uv run fastapi dev server.py
 ```
-Open `http://127.0.0.1:8000/docs`, click **Authorize**, paste your key, and try every endpoint from your browser. Other clients send the key in an `X-API-Key` header. The session limit and idle timeout are `MAX_SESSIONS` and `SESSION_IDLE_TIMEOUT` in `config.py`.
+Open `http://127.0.0.1:8000/docs`, click **Authorize**, paste your key, and try every endpoint from your browser. Other clients send the key in an `X-API-Key` header. The session limit and idle timeout are `MAX_SESSIONS` and `SESSION_IDLE_TIMEOUT` in `config.py`. On a public server, also add `HIDE_DOCS=true` to `.env`, which removes `/docs`, `/redoc` and `/openapi.json`.
 
 | Endpoint | What it does |
 |---|---|
@@ -399,7 +407,7 @@ use python to set x = 42          (then, in a new message)  use python to show x
 uv run pytest
 ```
 
-17 tests, which run in a couple of seconds without the LLM:
+17 tests, which run in a couple of seconds without the LLM, Docker or any API key. They also run automatically on Linux with GitHub Actions on every push and pull request (see the badge at the top).
 - **Sandbox:** blocks `../../` traversal and absolute paths, and allows tricky but safe paths like `../workspace/notes.txt`
 - **File tools:** write, read, append, overwrite, missing files and listing, each run in an isolated temporary folder
 - **Repeat detection:** fingerprints ignore argument order, and differ when the tool or the arguments differ
@@ -426,10 +434,11 @@ uv run pytest
 - [x] A swappable model backend (local Ollama or a hosted API, chosen by config)
 - [x] Catch model API errors instead of crashing
 - [ ] Retry with backoff on rate limits
-- [ ] Harden the sandbox for the internet (process, CPU and privilege limits)
+- [x] Harden the sandbox for the internet (process, CPU and privilege limits), and hide the API docs on a public server
+- [x] Run the tests on every push with GitHub Actions
 - [ ] Deploy to a cloud server behind HTTPS
 - [ ] Ask the model to cite which tool result each claim came from
 
 ## Built with
 
-Python · [Ollama](https://ollama.com) · [qwen2.5:7b](https://ollama.com/library/qwen2.5) · [OpenAI Python SDK](https://github.com/openai/openai-python) · [Groq](https://groq.com) · [httpx](https://www.python-httpx.org/) · [rich](https://github.com/Textualize/rich) · [Docker](https://www.docker.com/) · [FastAPI](https://fastapi.tiangolo.com/) · [python-dotenv](https://pypi.org/project/python-dotenv/) · [pytest](https://pytest.org) · [uv](https://docs.astral.sh/uv/) · Wikipedia API
+Python · [Ollama](https://ollama.com) · [qwen2.5:7b](https://ollama.com/library/qwen2.5) · [OpenAI Python SDK](https://github.com/openai/openai-python) · [Groq](https://groq.com) · [httpx](https://www.python-httpx.org/) · [rich](https://github.com/Textualize/rich) · [Docker](https://www.docker.com/) · [FastAPI](https://fastapi.tiangolo.com/) · [python-dotenv](https://pypi.org/project/python-dotenv/) · [pytest](https://pytest.org) · [GitHub Actions](https://github.com/features/actions) · [uv](https://docs.astral.sh/uv/) · Wikipedia API
