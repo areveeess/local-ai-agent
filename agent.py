@@ -45,7 +45,7 @@ def agent_turn(message: list, user_text: str, tools: dict, approve, on_tool) -> 
             return "(stopped: too many rounds)"
 
         response = client.chat.completions.create(
-            model=MODEL, messages=message, tools=schemas
+            model=MODEL, messages=message, tools=schemas, temperature=0
         )
         msg = response.choices[0].message
 
@@ -54,7 +54,7 @@ def agent_turn(message: list, user_text: str, tools: dict, approve, on_tool) -> 
             for x in msg.tool_calls:
                 names = x.function.name
                 try:
-                    args = json.loads(x.function.arguments or {})
+                    args = json.loads(x.function.arguments or "{}")
                 except json.JSONDecodeError:
                     result = "Your arguments were not valid JSON. Call the tool again with valid JSON arguments."
                     message.append({"role": "tool", "content": result, "tool_call_id": x.id})

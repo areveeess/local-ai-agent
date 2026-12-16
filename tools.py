@@ -35,7 +35,11 @@ def _read_lines(proc, q):
 
 
 def search_wiki(topic: str) -> str:
-    """use this first to search for pages about peoples, places, or things on wikipedia and find titles. use short keywords, not questions. These are only page titles, they do not contain the answer. You must call get_wiki_page on one of them before answering."""
+    """use this first to search for pages about peoples, places, or things on wikipedia and find titles. use short keywords, not questions. If the topic is an exact page title, the page content comes back directly. Otherwise, you get a list of titles and must call get_wiki_page before answering."""
+    try:
+        return get_wiki_page(topic)
+    except ValueError:
+        pass
     response = httpx.get(
         URL,
         params={
@@ -54,7 +58,7 @@ def search_wiki(topic: str) -> str:
         titles.append(r["title"])
     return (
         "\n".join(titles)
-        + "\nThese are only page titles, they do not contain the answer. Next, you must call get_wiki_page with one of these titles and a focus keyword, like a name, before answering."
+        + "\nThese are only page titles, they do not contain the answer. You must call the get_wiki_page with the most relevant title before answering. the focus is optional, only for jumping to a specific name or section in a long page."
     )
 
 
@@ -90,7 +94,9 @@ def get_wiki_page(title: str, focus: str = "") -> str:
     if idx != -1:
         return result[max(0, idx - 500) : idx + 3500]
     else:
-        return f"{focus} not found in the page but page's content are: " + result[:4000]
+        if (focus):
+            return f"'{focus}' was not found on this page. Here is the start of the page instead:\n" + result[:4000]
+        return result[:4000]
 
 
 def get_current_time() -> str:
