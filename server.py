@@ -96,7 +96,8 @@ def create_sessions():
             "message": [{"role": "system", "content": SYSTEM_PROMPT}],
             "sandbox": sandbox,
             "tools": tools,
-            "last_used": time.monotonic()
+            "last_used": time.monotonic(),
+            "lock": threading.Lock()
         }
 
         return {"session_id": session_id}
@@ -128,7 +129,12 @@ def send_message(session_id: str, req: MessageRequest):
     def web_log(name, args, result):
         tool_calls.append({"name": name, "args": args, "result": str(result)[:500]})
 
-    reply = agent_turn(session["message"], req.text, session["tools"], web_approve, web_log)
-    session["last_used"] = time.monotonic()
+    if not session["lock"].acquire(blocking=False):
+        raise HTTPException(status_code=409, detail="This session is still answering a previous message. Wait for it to finish, then try again.")
+    try:
+        reply = agent_turn(session["message"], req.text, session["tools"], web_approve, web_log)                   
+        session["last_used"] = time.monotonic()   
+    finally:
+        session["lock"].release()
 
     return {"reply": reply, "tool_calls": tool_calls}
