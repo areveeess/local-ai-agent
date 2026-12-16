@@ -4,7 +4,7 @@ from dotenv import load_dotenv
 
 load_dotenv()
 
-MODEL = os.environ.get("MODEL","qwen2.5:7b")
+MODEL = os.environ.get("LLM_MODEL","qwen2.5:7b")
 MAX_ROUNDS = 10
 HERE = Path(__file__).parent
 WORKSPACE = (HERE)/"workspace"

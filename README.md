@@ -1,6 +1,6 @@
 # Local AI Agent
 
-A tool-using AI agent harness built from scratch in Python. It runs fully on your own machine with [Ollama](https://ollama.com), either as a terminal chat or as a **web API with separate sessions**. No agent frameworks are used, only a hand-written agent loop, a plugin-style tool registry, **model-written code executed in isolated Docker containers**, a sandboxed file system, grounded Wikipedia research and human approval for destructive actions.
+A tool-using AI agent harness built from scratch in Python. It runs either fully on your own machine with [Ollama](https://ollama.com) or on a hosted model (tested on [Groq](https://groq.com)), switched by configuration alone, and works as a terminal chat or as a **web API with separate sessions**. No agent frameworks are used, only a hand-written agent loop, a plugin-style tool registry, **model-written code executed in isolated Docker containers**, a sandboxed file system, grounded Wikipedia research and human approval for destructive actions.
 
 <!-- Record a short demo and uncomment the line below -->
 <!-- ![demo](demo.gif) -->
@@ -35,13 +35,15 @@ A tool-using AI agent harness built from scratch in Python. It runs fully on you
 - **Protected API.** Every endpoint needs an API key in the `X-API-Key` header, and the server refuses to start at all if no key is configured.
 - **Resource limits for sessions.** Only a fixed number of sessions (and so containers) can exist at once, and sessions that sit idle are reclaimed so abandoned ones can't hold the slots forever.
 - **No leftover containers.** Sandboxes are removed when a session is deleted, when the server stops or reloads, and (for anything left by a crash) the next time the server starts. Containers are named after their owner and session (`agent-server-<session id>`, `agent-cli-<id>`), so the server only ever cleans up its own.
-- **Unit tests.** 14 pytest tests cover the sandbox, the file tools and the repeat detection. None of them need the LLM.
+- **Any model, one setting.** The agent talks the OpenAI-compatible chat API, so the same code runs on local Ollama or a hosted provider. Three settings in `.env` choose the backend, and with none set it falls back to local Ollama.
+- **Survives model service errors.** A rejected request, an unknown model, a rate limit or a dropped connection becomes a readable reply instead of a crash.
+- **Unit tests.** 17 pytest tests cover the sandbox, the file tools, the repeat detection and tool-schema generation. None of them need the LLM.
 
 ## How it works
 
 ```mermaid
 flowchart TD
-    U[User message] --> L[LLM: qwen2.5:7b via Ollama]
+    U[User message] --> L[LLM via OpenAI-compatible API<br/>local Ollama or hosted]
     L --> D{Tool call?}
     D -- no --> A[Show final answer]
     D -- yes --> S{Same call already made<br/>for this question?}
@@ -58,7 +60,7 @@ flowchart TD
 ```
 
 1. The user's message is added to a `messages` list that holds the whole conversation.
-2. The list is sent to the model along with every registered tool. Ollama builds each tool's schema from its **type hints and docstring**.
+2. The list is sent to the model along with a JSON schema for every registered tool. `function_to_schema()` builds each schema from the function's **type hints and docstring**.
 3. If the model replies with `tool_calls`, the harness checks each call against the calls already made for this question. A new call goes to `run_tool()`, which looks the tool up by name in the `TOOLS` registry, asks for approval if it's dangerous, and runs it with `func(**args)`. The result is appended as a `tool` message.
 4. Steps 2–3 repeat until the model answers without a tool call, or the round limit (10) is reached.
 
@@ -74,9 +76,11 @@ local-ai-agent/
 ├── tools.py         # safe_path helper, all 9 tools, the Sandbox class, make_tools(), DANGEROUS set
 ├── agent.py         # agent_turn() (the agent loop), run_tool(), fingerprints(), and the terminal chat in main()
 ├── server.py        # the FastAPI web API: sessions, messages, cleanup
+├── llm.py           # the model client and function_to_schema()
 ├── repl.py          # the Python kernel that runs inside the sandbox container
 ├── test_tools.py    # tests for the sandbox and the tools
 ├── test_agent.py    # tests for repeat-call fingerprints
+├── test_llm.py      # tests for tool-schema generation
 ├── workspace/       # the only folder the agent can read and write
 └── .env             # your API key (ignored by git, never committed)
 ```
@@ -166,7 +170,7 @@ The agent loop moved out of `main()` into `agent_turn()`, which takes the conver
 The container name, the `Popen` handle and the reply queue used to be module-level variables, so there could only ever be one sandbox. They're now attributes of a `Sandbox` object (`self.name`, `self.repl`, `self.output`) with `start`, `stop`, `restart` and `run` methods. Tested directly: two `Sandbox` objects running at once, with `x = 1` in one and `x = 2` in the other, each keeps its own value.
 
 **Per-session tools with a closure.**
-The `run_python` tool has to talk to *its own session's* sandbox, but the model calls tools by name from a dictionary. `make_tools(sandbox)` builds a new tools dictionary for each session, with an inner `run_python` that remembers the sandbox it was created with. The inner function must keep the name `run_python` and the full docstring, because Ollama builds the tool description the model sees from those.
+The `run_python` tool has to talk to *its own session's* sandbox, but the model calls tools by name from a dictionary. `make_tools(sandbox)` builds a new tools dictionary for each session, with an inner `run_python` that remembers the sandbox it was created with. The inner function must keep the name `run_python` and the full docstring, because `function_to_schema()` builds the tool description the model sees from those.
 
 **Sessions.**
 `POST /sessions` creates a `Sandbox`, starts it, builds its tools, and stores them with a fresh message list under a random ID. `POST /sessions/{id}/messages` calls `agent_turn` with that session's conversation and tools. `DELETE /sessions/{id}` stops the sandbox. Unknown IDs get a `404`, not a crash. Tested over HTTP: one session's `x` stayed `42` across several requests while a second session had `x = 1`.
@@ -216,6 +220,40 @@ The limit created a new problem: a client that creates sessions and disappears h
 
 While building it, I wrote the subtraction backwards (`last_used - now`). It's always negative, so nothing ever expired, and the code ran without any error. The test caught it. With a 60-second timeout: create A and B, use A after 40 seconds, wait 30 more, then create C. B was removed (its ID now gets `404`), and A survived despite being older than the timeout, because it had been used recently.
 
+### One harness, any model
+
+**Talk a protocol, not a library.**
+The agent first used the `ollama` Python package, which ties the code to one provider. A cloud server has no GPU, so it would need a hosted model, and that would have meant rewriting `agent_turn`. Most providers, and Ollama itself, accept the same **OpenAI-compatible chat API**, so the agent now uses the `openai` client with three settings: `LLM_BASE_URL`, `LLM_API_KEY` and the model name. Switching from local Ollama to Groq changes only `.env`. The alternative would be the adapter pattern (one class per provider behind a shared interface), which is more flexible but unnecessary while the providers already agree on a protocol.
+
+**Replacing library magic with my own code.**
+The `ollama` package quietly turned Python functions into tool descriptions. The `openai` client expects JSON schemas, so `function_to_schema()` now builds them with `inspect`: the name from `__name__`, the description from the docstring, each parameter's type from its annotation, and `required` from the parameters without defaults. It falls back to `"string"` for a missing or unknown type hint and to `""` for a missing docstring, so one sloppy tool can't stop the agent starting. Tests cover both fallbacks with a throwaway function defined inside the test.
+
+**A default where it's safe, an error where it isn't.**
+The backend settings use `os.environ.get(name, default)` with local Ollama as the default, so a fresh clone runs without any configuration. The server's API key deliberately has no default: a missing key stops the server (fail closed). Both settings are read the same way, but whether a fallback is safe decides which behaviour is right.
+
+**The two APIs differ in small ways that matter.**
+Responses are objects, not dicts (`msg.tool_calls`, not `msg["tool_calls"]`). Tool arguments arrive as a JSON **string** that can be malformed. Every tool result needs the `tool_call_id` it answers. `content` can be `None`, not `""`. Each of these would have crashed or confused the loop, and each is handled explicitly.
+
+**Model errors become replies.**
+Running locally, the model call never failed. On Groq it failed in three different ways within an hour: a `400` when the model left out a required argument, a `400` for arguments that weren't valid JSON, and a `404` for a model my account couldn't use. All of the `openai` package's errors inherit from `APIError`, so one `except` around the model call turns every failure (including `401`, `429` and connection errors) into a readable reply, and the web API never returns a `500` for it. There's deliberately no automatic retry: at temperature 0, the model would most likely make the same broken call again.
+
+**Two layers catch a bad tool call.** Ollama passes broken arguments straight through, so the harness's own JSON check catches them. Groq validates arguments against the schema on its own servers and rejects the request first, so the API error handler catches them. Which layer fires depends on the backend.
+
+**Temperature 0, and how I found out it wasn't the bug.**
+After the switch, the local model started stopping after a search to ask me questions. The new endpoint's sampling defaults were the first suspect, so I set `temperature=0` and changed nothing else. It still stopped, which ruled temperature out (the real cause is under *Research quality*). It stayed at 0 anyway: tool-calling agents want the most likely choice every time, and it makes tests repeatable, which is exactly what let one run rule temperature out.
+
+**Same questions, three models.**
+
+| Model | Tool use | When the answer isn't in the source |
+|---|---|---|
+| `qwen2.5:7b` (local) | sometimes invents page titles, searches more than needed | usually says so, sometimes blends in its own knowledge |
+| `qwen/qwen3.8-27b` (Groq) | efficient, often one call per question | **confidently invented** a wrong answer, neatly formatted |
+| `openai/gpt-oss-20b` (Groq) | sometimes **skipped tools** and answered from memory | kept searching instead of guessing, then sent malformed arguments |
+
+Every model failed differently, and the same safety nets (repeat detection, the round limit, error handling) contained all of them. That's the case for a harness: it doesn't assume the model behaves.
+
+**Privacy changes with the backend.** With Ollama, nothing leaves the machine. With a hosted model, every message, every tool result and any workspace file the agent reads is sent to the provider.
+
 ### Keeping the agent on track
 
 **Tool results can guide the model.**
@@ -240,6 +278,16 @@ After a search, the model sometimes looked at the list of page titles and answer
 **Grounding rule.**
 The system prompt tells the model to answer only from what the tools returned, and to say "I couldn't find it" otherwise. On the same question, the model went from confidently inventing a character's abilities to giving either a correct, sourced answer or an honest "not found".
 
+**Prompt whack-a-mole, and moving the decision into code.**
+After the backend switch, "where is Ranchi?" got a clarifying question instead of an answer, three runs out of three. The model was repeating `search_wiki`'s own hint back to me: it said to call `get_wiki_page` "with a focus keyword, like a name", and a city has no obvious name to focus on. Making the focus optional fixed Ranchi but broke Johnny Joestar: the model fetched the huge character list *without* a focus, got the section about Joseph Joestar, and confidently put Johnny's name on Joseph's facts. Adding a third rule for people and characters made all three test questions worse. A 7B model follows one short instruction far better than a list of special cases.
+
+The fix was to take the decision away from the model. `search_wiki` now first tries the topic as an exact page title. Wikipedia resolves names and redirects itself, and `get_wiki_page` already jumps to a redirect's section, so "Ranchi", "Johnny Joestar" and "Gyro Zeppeli" all return the right text from the **first** call. Only when no such page exists does it fall back to a list of titles. Every test question went from 2–3 calls with wrong or missing answers to one call with a correct answer. Fewer calls also means faster answers and fewer tokens on a paid backend.
+
+While rewriting the hint, I nearly used "Johnny Joestar" as its example. That would have been **test contamination**: a correct Johnny answer would prove nothing, because the answer was in the prompt. The example is a name that's not in any test, and a third character checks that the rule generalises.
+
+**Every message should say what to do next.**
+Two tool messages misled the model. When no `focus` was given, the result started with `" not found in the page"` (an empty focus), which reads like a failure. And a made-up page title returned only `"<title> not found"`. Both now say what happened and what to do: the start of the page with no warning when there was no focus, and "there is no page titled '...'; use one of the titles from search_wiki's results, or search again". The system prompt also says that results from earlier tool calls in the conversation count as sources. Before that, the model fetched the four Acts of Johnny's Stand in one answer, then said it "couldn't find" them when asked about the Acts in the next message.
+
 ### Interface and testing
 
 **Treat tool and model output as data, not markup.**
@@ -255,7 +303,11 @@ The model is unpredictable, so the parts that must never break are tested direct
 
 These are things I've observed and haven't solved yet:
 
-- **Small models still hallucinate.** Even with grounding, `qwen2.5:7b` sometimes mixes its own (possibly wrong) knowledge into answers, especially on multi-hop questions that need several facts connected together. Example: with the correct Wikipedia entry in front of it, the model named Johnny Joestar's Stand correctly (Tusk, all four Acts), but in the same answer called him "the son of Jonathan Joestar". That claim isn't in the source, and it's wrong.
+- **Models still hallucinate, and bigger ones do it more convincingly.** Even with grounding, `qwen2.5:7b` sometimes mixes its own (possibly wrong) knowledge into answers, especially on multi-hop questions that need several facts connected together. Example: with the correct Wikipedia entry in front of it, the model named Johnny Joestar's Stand correctly (Tusk, all four Acts), but in the same answer called him "the son of Jonathan Joestar". That claim isn't in the source, and it's wrong. On Groq, `qwen/qwen3.8-27b` was told Gyro Zeppeli's page summary, which doesn't name his Stand. Instead of saying so, it answered "The Grateful Dead" (a different character's Stand from another part of the series) and listed invented techniques underneath, neatly formatted.
+- **Models can skip tools entirely.** The grounding rule only applies when a tool is used, so `gpt-oss-20b` answered "where is Ranchi?" from memory. Requiring a search for every factual question would need a stricter prompt.
+- **Models still invent page titles.** Asked about the Acts of Tusk, the local model searched for `Tusk (JoJo's Bizarre Adventure)`, which doesn't exist, before using the answer it already had.
+- **Ambiguous names land on disambiguation pages.** A topic like "Mercury" is a real page, but it's a list of meanings, so the model has to fetch a specific title from it.
+- **No retry on rate limits.** A question can take several model calls, so free-tier rate limits are reached quickly. A `429` becomes a readable reply, but nothing waits and retries.
 - **Keyword focus is naive.** When there's no redirect section to use, `focus` takes the first match, so a generic word like "stand" can land on "to stand out" instead of the relevant section. When that happens, the model can misread the wrong section (for example, giving one character's ability to another).
 - **Partial answers.** For a two-part question, the model sometimes answers only one part, even when the source covers both.
 - **A timeout or crash wipes all variables.** Stopping stuck code means restarting the kernel, so everything in memory is lost. The model is told, and files are kept, but long setups have to be re-run.
@@ -280,7 +332,7 @@ These are things I've observed and haven't solved yet:
 
 ## Setup
 
-**Requirements:** [Ollama](https://ollama.com), [uv](https://docs.astral.sh/uv/) and [Docker Desktop](https://www.docker.com/products/docker-desktop/) (it must be running for `run_python` to work). uv installs the right Python version for you.
+**Requirements:** [Ollama](https://ollama.com) (or an account with a hosted provider, see below), [uv](https://docs.astral.sh/uv/) and [Docker Desktop](https://www.docker.com/products/docker-desktop/) (it must be running for `run_python` to work). uv installs the right Python version for you.
 
 ```bash
 # 1. Download the model (about 4.7 GB) and the sandbox image
@@ -299,6 +351,14 @@ uv run agent.py
 ```
 
 Type `quit` to exit. The agent can only read and write files inside the `workspace/` folder, which also appears as `/work` inside the code sandbox. The sandbox container (and the Python kernel inside it) is created when the agent starts and deleted when it exits.
+
+**Use a hosted model instead of Ollama:** add three lines to `.env` (any OpenAI-compatible provider works; this example uses Groq). Pick a model that supports tool use. You can list the models your key can use with `uv run python -c "from llm import client; print([m.id for m in client.models.list()])"`.
+```
+LLM_BASE_URL=https://api.groq.com/openai/v1
+LLM_API_KEY=your-provider-key
+LLM_MODEL=the-model-id
+```
+Remove or comment out those lines to go back to local Ollama. The agent prints the model it's using when it starts.
 
 **Run it as a web API instead:**
 
@@ -339,10 +399,11 @@ use python to set x = 42          (then, in a new message)  use python to show x
 uv run pytest
 ```
 
-14 tests, which run in under a second without the LLM:
+17 tests, which run in a couple of seconds without the LLM:
 - **Sandbox:** blocks `../../` traversal and absolute paths, and allows tricky but safe paths like `../workspace/notes.txt`
 - **File tools:** write, read, append, overwrite, missing files and listing, each run in an isolated temporary folder
 - **Repeat detection:** fingerprints ignore argument order, and differ when the tool or the arguments differ
+- **Tool schemas:** required and optional parameters, type mapping, and the fallbacks for a function with no type hints or docstring
 
 ## Roadmap
 
@@ -362,10 +423,13 @@ uv run pytest
 - [x] Containers named by owner and session, so the server only cleans up its own
 - [ ] A lock so the session limit can't be passed by simultaneous requests
 - [ ] Approval that pauses and asks the person in the browser, instead of a flag in the request
-- [ ] A swappable model backend (local Ollama or a hosted API, chosen by config)
+- [x] A swappable model backend (local Ollama or a hosted API, chosen by config)
+- [x] Catch model API errors instead of crashing
+- [ ] Retry with backoff on rate limits
+- [ ] Harden the sandbox for the internet (process, CPU and privilege limits)
 - [ ] Deploy to a cloud server behind HTTPS
 - [ ] Ask the model to cite which tool result each claim came from
 
 ## Built with
 
-Python · [Ollama](https://ollama.com) · [qwen2.5:7b](https://ollama.com/library/qwen2.5) · [httpx](https://www.python-httpx.org/) · [rich](https://github.com/Textualize/rich) · [Docker](https://www.docker.com/) · [FastAPI](https://fastapi.tiangolo.com/) · [python-dotenv](https://pypi.org/project/python-dotenv/) · [pytest](https://pytest.org) · [uv](https://docs.astral.sh/uv/) · Wikipedia API
+Python · [Ollama](https://ollama.com) · [qwen2.5:7b](https://ollama.com/library/qwen2.5) · [OpenAI Python SDK](https://github.com/openai/openai-python) · [Groq](https://groq.com) · [httpx](https://www.python-httpx.org/) · [rich](https://github.com/Textualize/rich) · [Docker](https://www.docker.com/) · [FastAPI](https://fastapi.tiangolo.com/) · [python-dotenv](https://pypi.org/project/python-dotenv/) · [pytest](https://pytest.org) · [uv](https://docs.astral.sh/uv/) · Wikipedia API
