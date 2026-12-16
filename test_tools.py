@@ -1,6 +1,7 @@
 import pytest
 import tools
 
+from pathlib import Path
 from config import WORKSPACE
 from tools import add_numbers, safe_path
 
@@ -30,7 +31,7 @@ def test_safe_path_blocks_traversal():
 
 def test_safe_path_blocks_absolute():
     with pytest.raises(ValueError):  
-        safe_path("C:/Windows/win.ini")
+        safe_path(str(Path(__file__).resolve()))
 
 def test_write_then_read(tmp_path, monkeypatch):
     monkeypatch.setattr(tools, "WORKSPACE", tmp_path)    
