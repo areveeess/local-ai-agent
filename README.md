@@ -232,6 +232,9 @@ The fix is one `threading.Lock` shared by every piece of code that reads or chan
 
 `with SESSIONS_LOCK:` releases the lock even when the code inside raises, so returning a `429` or `404` from inside it can't leave the server locked. The same script then gave `[200, 429, 200, 429, 200, 429]`: exactly 3 sessions, and `docker ps` showed exactly 3 containers. The cost is that simultaneous creates now wait for each other, since the lock is held while a container starts (about a second each). A faster design would reserve a slot under the lock and start the container outside it, which isn't worth the complexity at this limit.
 
+**One message at a time per conversation.**
+The server lock protects the list of sessions, not each conversation. Two messages sent to the same session at once would both run the agent on the same message history and interleave, which can leave the history in an order the model API rejects (a tool result with no matching tool call). Each session now has its own lock. A second message has two options: wait for the first to finish, or be refused. Waiting would hold an HTTP request open for as long as a model turn takes, possibly minutes, so the server refuses straight away with **`409 Conflict`** and a message to try again when the current answer is done. That uses `lock.acquire(blocking=False)`, which returns immediately instead of waiting, with the release in a `finally` so a failed turn can't leave the session locked for good. The `409` is raised *before* the `try`, so a refused request never releases a lock that another request holds. The two locks are never held at the same time, which rules out a deadlock, and one slow conversation never blocks the others. Tested with a script that sends a slow code-running message and `"hi"` to one session at the same moment: `[200, 409]`.
+
 ### One harness, any model
 
 **Talk a protocol, not a library.**
@@ -247,7 +250,10 @@ The backend settings use `os.environ.get(name, default)` with local Ollama as th
 Responses are objects, not dicts (`msg.tool_calls`, not `msg["tool_calls"]`). Tool arguments arrive as a JSON **string** that can be malformed. Every tool result needs the `tool_call_id` it answers. `content` can be `None`, not `""`. Each of these would have crashed or confused the loop, and each is handled explicitly.
 
 **Model errors become replies.**
-Running locally, the model call never failed. On Groq it failed in three different ways within an hour: a `400` when the model left out a required argument, a `400` for arguments that weren't valid JSON, and a `404` for a model my account couldn't use. All of the `openai` package's errors inherit from `APIError`, so one `except` around the model call turns every failure (including `401`, `429` and connection errors) into a readable reply, and the web API never returns a `500` for it. There's deliberately no automatic retry: at temperature 0, the model would most likely make the same broken call again.
+Running locally, the model call never failed. On Groq it failed in three different ways within an hour: a `400` when the model left out a required argument, a `400` for arguments that weren't valid JSON, and a `404` for a model my account couldn't use. All of the `openai` package's errors inherit from `APIError`, so one `except` around the model call turns every failure (including `401`, `429` and connection errors) into a readable reply, and the web API never returns a `500` for it. The harness adds no retry of its own for these: at temperature 0, the model would most likely make the same broken call again.
+
+**Check what the library already does before building it.**
+I planned to add retry-with-backoff for rate limits, then read the `openai` package's documentation first: it already retries connection errors, timeouts, `429` and `5xx` errors twice by default, with exponential backoff, and doesn't retry a `400`. A retry loop of my own on top would have multiplied the attempts (3 of mine × 3 of the SDK's = 9 requests for one failure). The real problem was a default I didn't know about: requests time out after **10 minutes**. On the web API, a hung provider would hold a server thread, and that session's lock, for that long on every attempt, and every other message to the session would get `409` meanwhile. Both are now set explicitly in `config.py` (`LLM_TIMEOUT`, default 60 seconds, and `LLM_MAX_RETRIES`, default 2), converted from the environment's strings with `float()` and `int()`. Tested by setting the timeout to 0.01 seconds: the SDK retried, gave up, and `APITimeoutError` (a child of `APIError`) came back as a readable "Request timed out" reply without any change to the agent loop.
 
 **Two layers catch a bad tool call.** Ollama passes broken arguments straight through, so the harness's own JSON check catches them. Groq validates arguments against the schema on its own servers and rejects the request first, so the API error handler catches them. Which layer fires depends on the backend.
 
@@ -322,7 +328,7 @@ These are things I've observed and haven't solved yet:
 - **Models can skip tools entirely.** The grounding rule only applies when a tool is used, so `gpt-oss-20b` answered "where is Ranchi?" from memory. Requiring a search for every factual question would need a stricter prompt.
 - **Models still invent page titles.** Asked about the Acts of Tusk, the local model searched for `Tusk (JoJo's Bizarre Adventure)`, which doesn't exist, before using the answer it already had.
 - **Ambiguous names land on disambiguation pages.** A topic like "Mercury" is a real page, but it's a list of meanings, so the model has to fetch a specific title from it.
-- **No retry on rate limits.** A question can take several model calls, so free-tier rate limits are reached quickly. A `429` becomes a readable reply, but nothing waits and retries.
+- **Rate limits can still win.** A question can take several model calls, so free-tier rate limits are reached quickly. The client retries a `429` twice with a short backoff, but if the limit lasts longer than that, the user gets the error as a reply and has to ask again.
 - **Keyword focus is naive.** When there's no redirect section to use, `focus` takes the first match, so a generic word like "stand" can land on "to stand out" instead of the relevant section. When that happens, the model can misread the wrong section (for example, giving one character's ability to another).
 - **Partial answers.** For a two-part question, the model sometimes answers only one part, even when the source covers both.
 - **A timeout or crash wipes all variables.** Stopping stuck code means restarting the kernel, so everything in memory is lost. The model is told, and files are kept, but long setups have to be re-run.
@@ -339,7 +345,6 @@ These are things I've observed and haven't solved yet:
   - the `/docs` pages open without a key locally (set `HIDE_DOCS=true` to remove them, as a public server should)
 
   It only listens on `127.0.0.1` for now.
-- **Two messages to the same session at once would collide.** The server lock protects the list of sessions, not each conversation. Two simultaneous messages to one session would both run the agent on the same message history and interleave. A per-session lock would fix it.
 - **The backend settings can be mixed up.** The three model settings each have their own default, so commenting out only some of them sends a request meant for one backend to another. During testing, the Groq URL and key were active but the model line wasn't, so `qwen2.5:7b` was sent to Groq, which answered `404`. The error came back as a readable reply, and the agent prints its backend at startup, but nothing stops the server from starting with a mismatch.
 - **Expiry is lazy.** An idle session is only removed when someone creates a new session. Until then, its container keeps using memory, and it still answers messages.
 - **Sessions live in memory.** Restarting the server forgets every conversation (the cleanup removes their containers, and files in `workspace/` are kept).
@@ -374,7 +379,7 @@ LLM_BASE_URL=https://api.groq.com/openai/v1
 LLM_API_KEY=your-provider-key
 LLM_MODEL=the-model-id
 ```
-Remove or comment out those lines to go back to local Ollama. The agent prints the model it's using when it starts.
+Remove or comment out all three lines together to go back to local Ollama (commenting out only some of them mixes two backends). The agent prints the model it's using when it starts. Two more optional settings control waiting for the model: `LLM_TIMEOUT` (seconds per attempt, default `60`) and `LLM_MAX_RETRIES` (default `2`).
 
 **Run it as a web API instead:**
 
@@ -441,7 +446,8 @@ uv run pytest
 - [ ] Approval that pauses and asks the person in the browser, instead of a flag in the request
 - [x] A swappable model backend (local Ollama or a hosted API, chosen by config)
 - [x] Catch model API errors instead of crashing
-- [ ] Retry with backoff on rate limits
+- [x] Explicit model timeout and retry count (instead of the SDK's 10-minute default)
+- [x] One message at a time per session (`409` when busy)
 - [x] Harden the sandbox for the internet (process, CPU and privilege limits), and hide the API docs on a public server
 - [x] Run the tests on every push with GitHub Actions
 - [ ] Deploy to a cloud server behind HTTPS
