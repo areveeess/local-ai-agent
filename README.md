@@ -212,7 +212,7 @@ The key is read from `.env` (which is in `.gitignore`), and checked by a FastAPI
 **A limit on sessions.**
 Every session is a running container, so a buggy client or a leaked key could start hundreds and run the machine out of memory. `POST /sessions` now returns `429 Too Many Requests` once `MAX_SESSIONS` exist. Two details matter:
 - The check runs **before** the sandbox starts. Checking after would start a container and then refuse the request, leaving an orphan that no session tracks.
-- It uses `>=`, not `==`. If the count ever got past the limit (see the race in Limitations), `==` would stop blocking entirely.
+- It uses `>=`, not `==`. If the count ever got past the limit (which the race below made possible), `==` would stop blocking entirely.
 
 Tested: three sessions are created, the fourth gets `429`, `docker ps` shows exactly three containers, and deleting one frees a slot.
 
@@ -224,6 +224,16 @@ The limit created a new problem: a client that creates sessions and disappears h
 - **Collect, then delete.** Deleting from a dict while looping over it raises an error, so the sweep first collects the expired IDs, then deletes them.
 
 While building it, I wrote the subtraction backwards (`last_used - now`). It's always negative, so nothing ever expired, and the code ran without any error. The test caught it. With a 60-second timeout: create A and B, use A after 40 seconds, wait 30 more, then create C. B was removed (its ID now gets `404`), and A survived despite being older than the timeout, because it had been used recently.
+
+**A lock, after proving the race was real.**
+FastAPI runs these endpoints in a thread pool, so several requests can be inside `create_sessions` at once. The limit check was a classic **check-then-act** bug: every request checked the count, then spent about a second starting its container before adding itself to `SESSIONS`, so they all saw the same low count. I reproduced it with a small script that sends 6 `POST /sessions` requests at the same moment (`ThreadPoolExecutor`): with a limit of 3, **all 6 succeeded**. A limit meant to protect the machine could be bypassed just by sending requests together.
+
+The fix is one `threading.Lock` shared by every piece of code that reads or changes `SESSIONS`:
+- **`create_sessions`** holds it across the expiry sweep, the limit check, starting the sandbox and adding the session, so those steps happen as one.
+- **`delete_session`** holds it, because a delete during the sweep's loop would raise "dictionary changed size during iteration".
+- **`send_message`** holds it **only** to look the session up and refresh `last_used`, not during the model turn. A turn can take a minute, and holding the lock that long would make every other request on the server wait.
+
+`with SESSIONS_LOCK:` releases the lock even when the code inside raises, so returning a `429` or `404` from inside it can't leave the server locked. The same script then gave `[200, 429, 200, 429, 200, 429]`: exactly 3 sessions, and `docker ps` showed exactly 3 containers. The cost is that simultaneous creates now wait for each other, since the lock is held while a container starts (about a second each). A faster design would reserve a slot under the lock and start the container outside it, which isn't worth the complexity at this limit.
 
 ### One harness, any model
 
@@ -332,7 +342,8 @@ These are things I've observed and haven't solved yet:
   - the `/docs` pages open without a key locally (set `HIDE_DOCS=true` to remove them, as a public server should)
 
   It only listens on `127.0.0.1` for now.
-- **The session limit has a race condition.** FastAPI runs these endpoints in a thread pool, so two requests arriving together can both pass the check and go one over the limit. The fix is a `threading.Lock` around "check and reserve a slot".
+- **Two messages to the same session at once would collide.** The server lock protects the list of sessions, not each conversation. Two simultaneous messages to one session would both run the agent on the same message history and interleave. A per-session lock would fix it.
+- **The backend settings can be mixed up.** The three model settings each have their own default, so commenting out only some of them sends a request meant for one backend to another. During testing, the Groq URL and key were active but the model line wasn't, so `qwen2.5:7b` was sent to Groq, which answered `404`. The error came back as a readable reply, and the agent prints its backend at startup, but nothing stops the server from starting with a mismatch.
 - **Expiry is lazy.** An idle session is only removed when someone creates a new session. Until then, its container keeps using memory, and it still answers messages.
 - **Sessions live in memory.** Restarting the server forgets every conversation (the cleanup removes their containers, and files in `workspace/` are kept).
 - **Each request waits for the whole answer.** A message can take 10 seconds or more, with no progress shown to the caller.
@@ -429,7 +440,7 @@ uv run pytest
 - [x] API key on every endpoint, failing closed when no key is set
 - [x] A limit on concurrent sessions, and expiry for idle ones
 - [x] Containers named by owner and session, so the server only cleans up its own
-- [ ] A lock so the session limit can't be passed by simultaneous requests
+- [x] A lock so the session limit can't be passed by simultaneous requests
 - [ ] Approval that pauses and asks the person in the browser, instead of a flag in the request
 - [x] A swappable model backend (local Ollama or a hosted API, chosen by config)
 - [x] Catch model API errors instead of crashing
