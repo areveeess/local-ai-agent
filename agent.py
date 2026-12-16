@@ -7,6 +7,7 @@ from rich.markdown import Markdown
 from rich.markup import escape
 from rich.syntax import Syntax
 from rich.panel import Panel
+from openai import APIError
 
 console = Console()
 
@@ -44,9 +45,12 @@ def agent_turn(message: list, user_text: str, tools: dict, approve, on_tool) -> 
         if rounds > MAX_ROUNDS:
             return "(stopped: too many rounds)"
 
-        response = client.chat.completions.create(
-            model=MODEL, messages=message, tools=schemas, temperature=0
-        )
+        try:
+            response = client.chat.completions.create(
+                model=MODEL, messages=message, tools=schemas, temperature=0
+            )
+        except APIError as e:
+            return f"the model service ({MODEL}) returned an error: {e}"
         msg = response.choices[0].message
 
         if msg.tool_calls:
