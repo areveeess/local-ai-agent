@@ -3,6 +3,7 @@ from tools import make_tools, DANGEROUS, Sandbox
 from llm import client, function_to_schema
 import json
 from rich.console import Console
+from openai import APIError, BadRequestError
 from rich.markdown import Markdown
 from rich.markup import escape
 from rich.syntax import Syntax
@@ -40,6 +41,7 @@ def agent_turn(message: list, user_text: str, tools: dict, approve, on_tool) -> 
 
     rounds = 0
     seen = set()
+    repaired = False
     schemas = [function_to_schema(f) for f in tools.values()]
     while True:
         rounds = rounds + 1
@@ -50,6 +52,19 @@ def agent_turn(message: list, user_text: str, tools: dict, approve, on_tool) -> 
             response = client.chat.completions.create(
                 model=MODEL, messages=message, tools=schemas, temperature=0
             )
+        except BadRequestError as e:
+            if "tool call validation failed" in str(e) and not repaired:
+                repaired = True
+                message.append({
+                    "role": "user",
+                    "content": (
+                        f"Your last tool call was rejected before it ran: {e.message} "
+                        "Call the tool again using only the tools you were given, "
+                        "with every required argument."
+                    ),
+                })
+                continue
+            return f"the model service ({MODEL}) returned an error: {e}"
         except APIError as e:
             return f"the model service ({MODEL}) returned an error: {e}"
         msg = response.choices[0].message

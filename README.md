@@ -4,6 +4,10 @@
 
 A tool-using AI agent harness built from scratch in Python. It runs either fully on your own machine with [Ollama](https://ollama.com) or on a hosted model (tested on [Groq](https://groq.com)), switched by configuration alone, and works as a terminal chat or as a **web API with separate sessions**. No agent frameworks are used, only a hand-written agent loop, a plugin-style tool registry, **model-written code executed in isolated Docker containers**, a sandboxed file system, grounded Wikipedia research and human approval for destructive actions.
 
+![Terminal session: approving Python code in the sandbox, a variable kept between calls, a grounded Wikipedia answer, and writing it to a file after approval](demo.gif)
+
+*A live session with `qwen/qwen3.8-27b` on Groq. Pauses while the model thinks are shortened.*
+
 ## Features
 
 - **Agent loop with multi-step tool use.** The model can chain several tools to answer one question (e.g. search, then read a page, then answer), with a round limit to stop runaway loops.
@@ -24,7 +28,7 @@ A tool-using AI agent harness built from scratch in Python. It runs either fully
 - **Recovers from stuck or crashed code.** An infinite loop is stopped after 10 seconds and code that runs out of memory is detected. Either way the kernel restarts automatically and the model is told exactly what was lost (variables) and what's safe (files). The agent never freezes.
 - **Shared workspace.** The workspace folder is mounted into the container as `/work`. A file saved with `write_file` can be imported in Python, and files that Python creates show up in `list_files`.
 - **Sandboxed file access.** The agent can only touch files inside `workspace/`.
-- **Human-in-the-loop approval.** `write_file` and `run_python` pause and ask `allow? (y/n)` before running. Code is shown in a box with syntax colouring and line numbers, so it can actually be read before approving.
+- **Human-in-the-loop approval, in the terminal and over HTTP.** `write_file` and `run_python` pause before running. In the terminal they ask `allow? (y/n)`, with code shown in a box with syntax colouring and line numbers. Over the web API, the message request waits while the person reads the pending call from one endpoint and answers through another.
 - **Error recovery.** Tool errors are sent back to the model instead of crashing the program, so the model can retry or explain.
 - **Repeat-call detection.** The harness refuses to run the same tool with the same arguments twice in one question, which stops small models from looping.
 - **Terminal UI with [rich](https://github.com/Textualize/rich).** A coloured prompt, a "thinking..." spinner while the model works, dimmed tool logs, a highlighted approval prompt, and answers rendered as Markdown (bold, lists, code).
@@ -63,7 +67,7 @@ flowchart TD
 3. If the model replies with `tool_calls`, the harness checks each call against the calls already made for this question. A new call goes to `run_tool()`, which looks the tool up by name in the `TOOLS` registry, asks for approval if it's dangerous, and runs it with `func(**args)`. The result is appended as a `tool` message.
 4. Steps 2–3 repeat until the model answers without a tool call, or the round limit (10) is reached.
 
-All of this happens inside `agent_turn(message, user_text, tools, approve, on_tool)`, which returns the final reply as a string and never reads input or prints anything. The caller passes in two **callbacks**: `approve(name, args)` decides whether a dangerous tool may run, and `on_tool(name, args, result)` reports each tool call. The terminal's callbacks show a panel and ask `allow? (y/n)`. The web server's callbacks read a flag from the request and collect tool calls into the JSON response.
+All of this happens inside `agent_turn(message, user_text, tools, approve, on_tool)`, which returns the final reply as a string and never reads input or prints anything. The caller passes in two **callbacks**: `approve(name, args)` decides whether a dangerous tool may run, and `on_tool(name, args, result)` reports each tool call. The terminal's callbacks show a panel and ask `allow? (y/n)`. The web server's approval callback publishes the pending call and waits for an answer from a separate request, and its log callback collects tool calls into the JSON response.
 
 Adding a new tool takes two steps: write a function with type hints and a clear docstring in `tools.py`, then add it to the dictionary in `make_tools()`.
 
@@ -198,8 +202,19 @@ The name is also set **once**, in `__init__`. An earlier version picked a new na
 **Validation for free.**
 Request bodies are Pydantic models with type hints. Sending `"hello"` where a number is expected gets a `422` with the field name and the reason, and the endpoint function never runs. The tools had to do this by hand (for example `int(num1)` in `add_numbers`), because the model's arguments don't go through this check.
 
-**Approval over HTTP, the simple version.**
-A browser can't answer `console.input()`, so each message request carries `allow_dangerous` (default `false`), and the web approval callback just returns it. In testing, a `run_python` call was refused when it was `false`, and the response showed why. This is only meaningful while the server is local: on the internet, an attacker would simply send `true` (see Limitations).
+**Approval over HTTP: wait inside the callback.**
+A browser can't answer `console.input()`. The first version had each message carry an `allow_dangerous` flag, so the caller decided in advance, without ever seeing what the model wanted to run. Now the approval pauses and asks, like the terminal does. I considered three designs: ending the turn and resuming it later (that would mean rewriting `agent_turn` to restart halfway through its loop), a WebSocket (a whole new technology), or keeping the message request open while the approval callback **waits**. I chose the last one because `agent_turn` didn't need to change at all: it calls `approve(name, args)` and waits for `True` or `False`, without caring where the answer comes from.
+
+- `web_approve` stores the pending call (tool name, arguments, a `threading.Event`, and `"allow": False`) on the session, then waits on the Event.
+- `GET /sessions/{id}/pending` shows the tool name and arguments (never the Event, which can't be turned into JSON).
+- `POST /sessions/{id}/approve` with `{"allow": true}` or `false` stores the answer **first**, then calls `.set()` to wake the waiting request. In the other order, the waiter could wake up and read the old value.
+- If nobody answers within `APPROVAL_TIMEOUT`, the wait simply ends and `"allow"` is still `False`, so a timeout is a denial with no extra code. A thread never waits forever.
+- The question is stored **before** the wait starts. An early version waited first, so for two minutes there was nothing to see or approve.
+- Neither new endpoint takes the session's lock, because the waiting message request is holding it. If they did, every approval would get `409` and could never be given.
+
+Tested with two browser tabs: one sent "use python to compute 2+2" and kept loading, the other saw `run_python` with `2 + 2` and approved it, and the first tab's reply arrived with `4`. Denying it made the model skip the tool without retrying. The denial message now also tells the model to say it didn't run the code *because the user declined*, after it first described the refusal as "an issue with running the code". That message lives in `run_tool`, so the terminal gets the same fix.
+
+This is about a person seeing the code before it runs, not extra security: whoever answers the approval has the API key and could approve anything.
 
 ### Making the API safer to run
 
@@ -256,6 +271,9 @@ Running locally, the model call never failed. On Groq it failed in three differe
 I planned to add retry-with-backoff for rate limits, then read the `openai` package's documentation first: it already retries connection errors, timeouts, `429` and `5xx` errors twice by default, with exponential backoff, and doesn't retry a `400`. A retry loop of my own on top would have multiplied the attempts (3 of mine × 3 of the SDK's = 9 requests for one failure). The real problem was a default I didn't know about: requests time out after **10 minutes**. On the web API, a hung provider would hold a server thread, and that session's lock, for that long on every attempt, and every other message to the session would get `409` meanwhile. Both are now set explicitly in `config.py` (`LLM_TIMEOUT`, default 60 seconds, and `LLM_MAX_RETRIES`, default 2), converted from the environment's strings with `float()` and `int()`. Tested by setting the timeout to 0.01 seconds: the SDK retried, gave up, and `APITimeoutError` (a child of `APIError`) came back as a readable "Request timed out" reply without any change to the agent loop.
 
 **Two layers catch a bad tool call.** Ollama passes broken arguments straight through, so the harness's own JSON check catches them. Groq validates arguments against the schema on its own servers and rejects the request first, so the API error handler catches them. Which layer fires depends on the backend.
+
+**Give a rejected call a second chance.**
+At first, a call rejected by Groq ended the whole turn with an error, while the same mistake on Ollama reached `run_tool` and came back to the model as a message it could fix. In testing, `qwen/qwen3.8-27b` sent `search_wiki` without its `topic` argument in some runs, and called a tool named `add_number` (no "s") in others. Now a `400` whose message says "tool call validation failed" is sent back to the model once, with the provider's reason, and the loop runs again. This is a different case from not retrying broken calls: a plain retry sends the same input, but this one adds the reason it failed, which is the same thing that makes every other repair message work. `BadRequestError` is caught *before* `APIError`, because Python uses the first `except` that matches and a `400` is also an `APIError`. Only one repair is allowed per message, and it uses up a round, so it can't loop. Two limits: matching the error text is specific to Groq's wording (other providers fall through to the normal error reply), and the repair message is sent as a user message because not every provider accepts a system message in the middle of a conversation.
 
 **Temperature 0, and how I found out it wasn't the bug.**
 After the switch, the local model started stopping after a search to ask me questions. The new endpoint's sampling defaults were the first suspect, so I set `temperature=0` and changed nothing else. It still stopped, which ruled temperature out (the real cause is under *Research quality*). It stayed at 0 anyway: tool-calling agents want the most likely choice every time, and it makes tests repeatable, which is exactly what let one run rule temperature out.
@@ -339,12 +357,13 @@ These are things I've observed and haven't solved yet:
 - **Approval fatigue.** A permission prompt only helps if the user actually reads it. It's easy to press `y` on a bad write.
 - **Wrong tool choice.** The model sometimes uses `write_file` when `append_file` was the right tool.
 - **The web API is not ready for the internet yet.** It now has an API key, a session limit and idle expiry, but:
-  - the caller still decides `allow_dangerous`, so anyone with the key can run code without approval
+  - approval shows the person what will run, but anyone with the key can approve it
   - there's one shared key, not per-user accounts
   - the key travels in plain text unless the server is behind HTTPS
   - the `/docs` pages open without a key locally (set `HIDE_DOCS=true` to remove them, as a public server should)
 
   It only listens on `127.0.0.1` for now.
+- **An approval exactly at the timeout can be misreported.** If an approval arrives in the same instant the wait times out, the waiter may already have read the denial. The approve endpoint still replies `{"approved": true}`, although the tool didn't run. It can only fail safe, and the message reply's `tool_calls` shows what really happened.
 - **The backend settings can be mixed up.** The three model settings each have their own default, so commenting out only some of them sends a request meant for one backend to another. During testing, the Groq URL and key were active but the model line wasn't, so `qwen2.5:7b` was sent to Groq, which answered `404`. The error came back as a readable reply, and the agent prints its backend at startup, but nothing stops the server from starting with a mismatch.
 - **Expiry is lazy.** An idle session is only removed when someone creates a new session. Until then, its container keeps using memory, and it still answers messages.
 - **Sessions live in memory.** Restarting the server forgets every conversation (the cleanup removes their containers, and files in `workspace/` are kept).
@@ -399,7 +418,9 @@ Open `http://127.0.0.1:8000/docs`, click **Authorize**, paste your key, and try 
 | Endpoint | What it does |
 |---|---|
 | `POST /sessions` | creates a session with its own sandbox and returns its `session_id` (`429` if the session limit is reached) |
-| `POST /sessions/{session_id}/messages` | takes `{"text": "...", "allow_dangerous": false}` and returns `{"reply": ..., "tool_calls": [...]}` |
+| `POST /sessions/{session_id}/messages` | takes `{"text": "..."}` and returns `{"reply": ..., "tool_calls": [...]}`. If the model wants a dangerous tool, the request waits for approval. `409` if the session is already answering a message. |
+| `GET /sessions/{session_id}/pending` | shows the tool call waiting for approval, or `{"pending": null}` |
+| `POST /sessions/{session_id}/approve` | takes `{"allow": true}` or `{"allow": false}` and answers the waiting call (`409` if nothing is waiting). With no answer within `APPROVAL_TIMEOUT` seconds, the call is denied. |
 | `DELETE /sessions/{session_id}` | stops the session's sandbox and forgets the session |
 
 Every endpoint returns `401` without a valid key, and an unknown or expired `session_id` returns `404`.
@@ -443,7 +464,8 @@ uv run pytest
 - [x] A limit on concurrent sessions, and expiry for idle ones
 - [x] Containers named by owner and session, so the server only cleans up its own
 - [x] A lock so the session limit can't be passed by simultaneous requests
-- [ ] Approval that pauses and asks the person in the browser, instead of a flag in the request
+- [x] Approval that pauses and asks the person over HTTP, instead of a flag in the request
+- [ ] A small web page for chatting and approving, instead of `/docs`
 - [x] A swappable model backend (local Ollama or a hosted API, chosen by config)
 - [x] Catch model API errors instead of crashing
 - [x] Explicit model timeout and retry count (instead of the SDK's 10-minute default)
