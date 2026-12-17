@@ -1,7 +1,7 @@
 from fastapi import FastAPI, HTTPException, Depends
 from fastapi.security import APIKeyHeader
 from tools import get_current_time, add_numbers, Sandbox, make_tools
-from config import API_KEY, SYSTEM_PROMPT, MAX_SESSIONS,SESSION_IDLE_TIMEOUT, HIDE_DOCS
+from config import API_KEY, SYSTEM_PROMPT, MAX_SESSIONS,SESSION_IDLE_TIMEOUT, HIDE_DOCS, APPROVAL_TIMEOUT
 from pydantic import BaseModel
 import uuid
 import subprocess
@@ -19,7 +19,10 @@ class AddRequest(BaseModel):
 
 class MessageRequest(BaseModel):
     text: str
-    allow_dangerous: bool = False
+
+
+class ApproveRequest(BaseModel):
+    allow: bool
 
 def require_api_key(key: str | None = Depends(api_key_header)):
     if key is None or not secrets.compare_digest(key, API_KEY):
@@ -97,7 +100,8 @@ def create_sessions():
             "sandbox": sandbox,
             "tools": tools,
             "last_used": time.monotonic(),
-            "lock": threading.Lock()
+            "lock": threading.Lock(),
+            "pending": None,
         }
 
         return {"session_id": session_id}
@@ -124,7 +128,17 @@ def send_message(session_id: str, req: MessageRequest):
     tool_calls = []                              
 
     def web_approve(name, args) -> bool:
-        return req.allow_dangerous               
+        event = threading.Event()
+        pending = {
+            "name": name,
+            "args": args,
+            "event": event,
+            "allow": False,
+        }
+        session["pending"] = pending
+        pending["event"].wait(timeout=APPROVAL_TIMEOUT)
+        session["pending"] = None
+        return pending["allow"]
 
     def web_log(name, args, result):
         tool_calls.append({"name": name, "args": args, "result": str(result)[:500]})
@@ -138,3 +152,29 @@ def send_message(session_id: str, req: MessageRequest):
         session["lock"].release()
 
     return {"reply": reply, "tool_calls": tool_calls}
+
+
+@app.get("/sessions/{session_id}/pending")
+def get_pending(session_id: str):
+    with SESSIONS_LOCK:
+        if session_id not in SESSIONS:                                  
+            raise HTTPException(status_code=404, detail="Session Not Found")
+        pending = SESSIONS[session_id]["pending"]
+
+    if pending is None:
+        return {"pending": None}
+    return {"pending": {"name": pending["name"], "args": pending["args"]}}
+
+
+@app.post("/sessions/{session_id}/approve")
+def approve(session_id: str, req: ApproveRequest):
+    with SESSIONS_LOCK:
+        if session_id not in SESSIONS:
+            raise HTTPException(status_code=404, detail="Session Not Found")
+        pending = SESSIONS[session_id]["pending"]
+
+    if pending is None:
+        raise HTTPException(status_code=409, detail="Nothing is waiting for approval in this session.") 
+    pending["allow"] = req.allow
+    pending["event"].set()  
+    return {"approved": req.allow}

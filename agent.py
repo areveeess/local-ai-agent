@@ -24,8 +24,9 @@ def run_tool(names: str, args: dict, tools: dict, approve) -> str:
 
         if names in DANGEROUS and not approve(names, args):
             return (
-                "The user chose not to allow this. Don't retry it. "
-                "Ask the user what they'd like to do instead."
+                "The user chose not to allow this, so it was not run. Don't retry it. "
+                "Tell the user you didn't run it because they declined, "
+                "then ask what they'd like to do instead."
             )
 
         return str(func(**args))
