@@ -55,12 +55,13 @@ def agent_turn(message: list, user_text: str, tools: dict, approve, on_tool) -> 
         except BadRequestError as e:
             if "tool call validation failed" in str(e) and not repaired:
                 repaired = True
+                on_tool("rejected tool call", {}, e.message)          # new: makes the repair visible
                 message.append({
                     "role": "user",
                     "content": (
                         f"Your last tool call was rejected before it ran: {e.message} "
-                        "Call the tool again using only the tools you were given, "
-                        "with every required argument."
+                        f"The only tools that exist are: {', '.join(tools)}. "   # new: the real names
+                        "Call one of them again with every required argument."
                     ),
                 })
                 continue
