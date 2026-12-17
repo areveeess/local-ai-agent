@@ -1,7 +1,7 @@
-from fastapi import FastAPI, HTTPException, Depends
+from fastapi import FastAPI, HTTPException, Depends, APIRouter
 from fastapi.security import APIKeyHeader
 from tools import get_current_time, add_numbers, Sandbox, make_tools
-from config import API_KEY, SYSTEM_PROMPT, MAX_SESSIONS,SESSION_IDLE_TIMEOUT, HIDE_DOCS, APPROVAL_TIMEOUT
+from config import API_KEY, SYSTEM_PROMPT, MAX_SESSIONS,SESSION_IDLE_TIMEOUT, HIDE_DOCS, APPROVAL_TIMEOUT, HERE
 from pydantic import BaseModel
 import uuid
 import subprocess
@@ -10,6 +10,7 @@ from agent import agent_turn
 import secrets
 import time
 import threading
+from fastapi.responses import FileResponse
 
 api_key_header = APIKeyHeader(name="X-API-Key", auto_error=False)
 
@@ -27,6 +28,8 @@ class ApproveRequest(BaseModel):
 def require_api_key(key: str | None = Depends(api_key_header)):
     if key is None or not secrets.compare_digest(key, API_KEY):
         raise HTTPException(status_code=401, detail="Invalid or missing API key")
+
+router = APIRouter(dependencies=[Depends(require_api_key)])
 
 def cleanup_leftover_sandboxes():
     result = subprocess.run(
@@ -64,27 +67,27 @@ async def lifespan(app):
     for session in SESSIONS.values():
         session["sandbox"].stop()
 
-app = FastAPI(lifespan=lifespan, dependencies=[Depends(require_api_key)], docs_url=None if HIDE_DOCS else "/docs", redoc_url= None if HIDE_DOCS else "/redoc", openapi_url=None if HIDE_DOCS else "/openapi.json", )
+app = FastAPI(lifespan=lifespan, docs_url=None if HIDE_DOCS else "/docs", redoc_url= None if HIDE_DOCS else "/redoc", openapi_url=None if HIDE_DOCS else "/openapi.json", )
 SESSIONS = {}
 SESSIONS_LOCK = threading.Lock()
 
 
-@app.get("/hello")
+@router.get("/hello")
 def hello():
     return {"message": "hi"}
 
 
-@app.get("/time")
+@router.get("/time")
 def current_time():
     return {"time": get_current_time()}
 
 
-@app.post("/add")
+@router.post("/add")
 def add(req: AddRequest):
     return {"result": add_numbers(req.num1, req.num2)}
 
 
-@app.post("/sessions")
+@router.post("/sessions")
 def create_sessions():
     with SESSIONS_LOCK:
         expire_idle_sessions()
@@ -107,7 +110,7 @@ def create_sessions():
         return {"session_id": session_id}
 
 
-@app.delete("/sessions/{session_id}")
+@router.delete("/sessions/{session_id}")
 def delete_session(session_id: str):
     with SESSIONS_LOCK:
         if session_id not in SESSIONS:
@@ -117,7 +120,7 @@ def delete_session(session_id: str):
         del SESSIONS[session_id]
     return {"deleted": session_id}
 
-@app.post("/sessions/{session_id}/messages")
+@router.post("/sessions/{session_id}/messages")
 def send_message(session_id: str, req: MessageRequest):
     with SESSIONS_LOCK:
         if session_id not in SESSIONS:
@@ -154,7 +157,7 @@ def send_message(session_id: str, req: MessageRequest):
     return {"reply": reply, "tool_calls": tool_calls}
 
 
-@app.get("/sessions/{session_id}/pending")
+@router.get("/sessions/{session_id}/pending")
 def get_pending(session_id: str):
     with SESSIONS_LOCK:
         if session_id not in SESSIONS:                                  
@@ -166,7 +169,7 @@ def get_pending(session_id: str):
     return {"pending": {"name": pending["name"], "args": pending["args"]}}
 
 
-@app.post("/sessions/{session_id}/approve")
+@router.post("/sessions/{session_id}/approve")
 def approve(session_id: str, req: ApproveRequest):
     with SESSIONS_LOCK:
         if session_id not in SESSIONS:
@@ -178,3 +181,10 @@ def approve(session_id: str, req: ApproveRequest):
     pending["allow"] = req.allow
     pending["event"].set()  
     return {"approved": req.allow}
+
+app.include_router(router)
+
+
+@app.get("/", include_in_schema=False)
+def index():
+    return FileResponse(HERE / "static" / "index.html")
