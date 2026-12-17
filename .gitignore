@@ -12,6 +12,7 @@ wheels/
 
 # Folders
 workspace/*
+!workspace/.gitkeep
 
 scratch_*.py
 # Skill files installed by npx skills
@@ -20,3 +21,6 @@ scratch_*.py
 .impeccable/
 PRODUCT.md
 skills-lock.json
+
+.vscode/
+.pytest_cache/
