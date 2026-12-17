@@ -29,6 +29,7 @@ A tool-using AI agent harness built from scratch in Python. It runs either fully
 - **Shared workspace.** The workspace folder is mounted into the container as `/work`. A file saved with `write_file` can be imported in Python, and files that Python creates show up in `list_files`.
 - **Sandboxed file access.** The agent can only touch files inside `workspace/`.
 - **Human-in-the-loop approval, in the terminal and over HTTP.** `write_file` and `run_python` pause before running. In the terminal they ask `allow? (y/n)`, with code shown in a box with syntax colouring and line numbers. Over the web API, the message request waits while the person reads the pending call from one endpoint and answers through another.
+- **A chat page in the browser.** Open the server's address to chat, see each tool call, and approve or refuse code on a card that shows exactly what will run.
 - **Error recovery.** Tool errors are sent back to the model instead of crashing the program, so the model can retry or explain.
 - **Repeat-call detection.** The harness refuses to run the same tool with the same arguments twice in one question, which stops small models from looping.
 - **Terminal UI with [rich](https://github.com/Textualize/rich).** A coloured prompt, a "thinking..." spinner while the model works, dimmed tool logs, a highlighted approval prompt, and answers rendered as Markdown (bold, lists, code).
@@ -78,7 +79,9 @@ local-ai-agent/
 ├── config.py        # settings: model, round limit, paths, system prompt, sandbox and session limits, API key (read from .env)
 ├── tools.py         # safe_path helper, all 9 tools, the Sandbox class, make_tools(), DANGEROUS set
 ├── agent.py         # agent_turn() (the agent loop), run_tool(), fingerprints(), and the terminal chat in main()
-├── server.py        # the FastAPI web API: sessions, messages, cleanup
+├── server.py        # the FastAPI web API: sessions, messages, approvals, cleanup
+├── static/
+│   └── index.html   # the chat page (plain HTML, CSS and JavaScript, no build step)
 ├── llm.py           # the model client and function_to_schema()
 ├── repl.py          # the Python kernel that runs inside the sandbox container
 ├── test_tools.py    # tests for the sandbox and the tools
@@ -290,6 +293,23 @@ Every model failed differently, and the same safety nets (repeat detection, the 
 
 **Privacy changes with the backend.** With Ollama, nothing leaves the machine. With a hosted model, every message, every tool result and any workspace file the agent reads is sent to the provider.
 
+### The chat page
+
+**A public page, a protected API.**
+The API key check used to sit on the whole app, but a browser opening a page can't send an `X-API-Key` header, so the page itself would have got `401`. The API endpoints now live on an `APIRouter` that requires the key, and only the page route (`GET /`) is on the app directly. The page holds no secrets. The trade-off is that each endpoint's decorator now decides whether it's protected, so a route left on `app` by mistake would be open; after the split, every API endpoint was checked to still return `401` without a key.
+
+**One tab does what the two-tab test did by hand.**
+While a message request is open, the page asks `GET /pending` about once a second. When something is waiting, it shows an approval card with the code and line numbers ("Run it" / "Don't run", or "Write it" / "Don't write" for files), and the answer goes to `POST /approve`. If nobody answers in time, the chat notes that it counted as a refusal.
+
+**Model output is never treated as HTML.**
+Replies and tool results can contain text from web pages, so anything inserted as HTML could run a script in the browser (XSS). The page builds every element itself and puts all model text, tool arguments and tool results in as plain text. Its small Markdown renderer creates elements one by one rather than parsing HTML, so a `<script>` tag in a reply just shows up as text, and links are limited to `http`, `https` and `mailto`. It's the same rule as escaping rich markup in the terminal, in a new place.
+
+**Built against a written API contract.**
+The page was built from a written specification: every endpoint, its request and response shapes and its error codes, plus the rules above. It was tested through the whole flow: research, approving and refusing code, letting an approval time out, a wrong key, a phone-width window and reduced motion.
+
+**Polish that steps aside.**
+GSAP animates the approval card's entrance, Vanta draws a dim animated background, and Lenis smooths scrolling. All three are pinned to exact versions and loaded with Subresource Integrity hashes, so the browser refuses a file if the CDN ever serves something different. With reduced motion turned on, the page drops the background and smooth scrolling and keeps only simple fades. It also skips the WebGL background when the browser is in data-saver mode.
+
 ### Keeping the agent on track
 
 **Tool results can guide the model.**
@@ -413,7 +433,7 @@ AGENT_API_KEY=paste-the-generated-key-here
 ```bash
 uv run fastapi dev server.py
 ```
-Open `http://127.0.0.1:8000/docs`, click **Authorize**, paste your key, and try every endpoint from your browser. Other clients send the key in an `X-API-Key` header. The session limit and idle timeout are `MAX_SESSIONS` and `SESSION_IDLE_TIMEOUT` in `config.py`. On a public server, also add `HIDE_DOCS=true` to `.env`, which removes `/docs`, `/redoc` and `/openapi.json`.
+Open `http://127.0.0.1:8000/` for the chat page and paste your key there, or open `http://127.0.0.1:8000/docs`, click **Authorize**, paste your key, and try every endpoint directly. Other clients send the key in an `X-API-Key` header. The session limit and idle timeout are `MAX_SESSIONS` and `SESSION_IDLE_TIMEOUT` in `config.py`. On a public server, also add `HIDE_DOCS=true` to `.env`, which removes `/docs`, `/redoc` and `/openapi.json`.
 
 | Endpoint | What it does |
 |---|---|
@@ -465,7 +485,7 @@ uv run pytest
 - [x] Containers named by owner and session, so the server only cleans up its own
 - [x] A lock so the session limit can't be passed by simultaneous requests
 - [x] Approval that pauses and asks the person over HTTP, instead of a flag in the request
-- [ ] A small web page for chatting and approving, instead of `/docs`
+- [x] A chat page for talking to the agent and approving code in the browser
 - [x] A swappable model backend (local Ollama or a hosted API, chosen by config)
 - [x] Catch model API errors instead of crashing
 - [x] Explicit model timeout and retry count (instead of the SDK's 10-minute default)
@@ -477,4 +497,4 @@ uv run pytest
 
 ## Built with
 
-Python · [Ollama](https://ollama.com) · [qwen2.5:7b](https://ollama.com/library/qwen2.5) · [OpenAI Python SDK](https://github.com/openai/openai-python) · [Groq](https://groq.com) · [httpx](https://www.python-httpx.org/) · [rich](https://github.com/Textualize/rich) · [Docker](https://www.docker.com/) · [FastAPI](https://fastapi.tiangolo.com/) · [python-dotenv](https://pypi.org/project/python-dotenv/) · [pytest](https://pytest.org) · [GitHub Actions](https://github.com/features/actions) · [uv](https://docs.astral.sh/uv/) · Wikipedia API
+Python · [Ollama](https://ollama.com) · [qwen2.5:7b](https://ollama.com/library/qwen2.5) · [OpenAI Python SDK](https://github.com/openai/openai-python) · [Groq](https://groq.com) · [httpx](https://www.python-httpx.org/) · [rich](https://github.com/Textualize/rich) · [Docker](https://www.docker.com/) · [FastAPI](https://fastapi.tiangolo.com/) · [python-dotenv](https://pypi.org/project/python-dotenv/) · [pytest](https://pytest.org) · [GitHub Actions](https://github.com/features/actions) · [GSAP](https://gsap.com/) · [Vanta.js](https://www.vantajs.com/) · [Lenis](https://lenis.darkroom.engineering/) · [uv](https://docs.astral.sh/uv/) · Wikipedia API

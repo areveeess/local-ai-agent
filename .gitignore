@@ -1,4 +1,4 @@
-# Python-generated files
+﻿# Python-generated files
 __pycache__/
 *.py[oc]
 build/
@@ -14,3 +14,9 @@ wheels/
 workspace/*
 
 scratch_*.py
+# Skill files installed by npx skills
+.agents/
+.claude/
+.impeccable/
+PRODUCT.md
+skills-lock.json
