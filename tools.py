@@ -18,6 +18,7 @@ import ast
 import threading
 import queue
 import shutil
+import os
 
 
 # helper, not a tool: keeps all file access inside the workspace
@@ -163,6 +164,9 @@ class Sandbox:
 
     def start(self):
         self.workspace.mkdir(parents=True, exist_ok=True)
+        user_args = []
+        if hasattr(os, "getuid"):
+            user_args = ["--user", f"{os.getuid()}:{os.getgid()}"]
         subprocess.run(
             [
                 "docker",
@@ -185,6 +189,7 @@ class Sandbox:
                 "--cpus",
                 "1",
                 "--cap-drop",
+                *user_args,
                 "ALL",
                 "--security-opt",
                 "no-new-privileges",
