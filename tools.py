@@ -17,12 +17,13 @@ import json
 import ast
 import threading
 import queue
+import shutil
 
 
 # helper, not a tool: keeps all file access inside the workspace
-def safe_path(path: str) -> Path:
-    p = (WORKSPACE / path).resolve()
-    if not (p.is_relative_to(WORKSPACE.resolve())):
+def safe_path(workspace: Path, path: str) -> Path:
+    p = (workspace / path).resolve()
+    if not (p.is_relative_to(workspace.resolve())):
         raise ValueError(
             "the path of the file is outside the workspace, hence not allowed"
         )
@@ -116,17 +117,15 @@ def add_numbers(num1: int, num2: int) -> int:
     return int(num1) + int(num2)
 
 
-def read_file(path: str) -> str:
-    """reads a text file using its name from the workspace folder where path is relative to workspace and returns its content. use this when the user asks about a file"""
-    p = safe_path(path)
+def read_text(workspace: Path, path: str) -> str:
+    p = safe_path(workspace, path)
     with open(p, "r", encoding="utf-8") as f:
         text = f.read()
     return text
 
 
-def list_files(path: str = "") -> str:
-    """lists all the file available in the workspace from an optional folder inside the workspace, which defaults to the workspace itself."""
-    loc = safe_path(path)
+def list_dir(workspace: Path, path: str = "") -> str:
+    loc = safe_path(workspace, path)
     lst = []
     for item in loc.iterdir():
         if item.is_dir():
@@ -137,18 +136,16 @@ def list_files(path: str = "") -> str:
     return a
 
 
-def write_file(path: str, content: str) -> str:
-    """Write text to a file in the workspace (path is relative to the workspace). Warning: this REPLACES the file's entire contents if it already exists. To add to a file, use append_file."""
-    p = safe_path(path)
+def write_text(workspace: Path, path: str, content: str) -> str:
+    p = safe_path(workspace, path)
     p.parent.mkdir(parents=True, exist_ok=True)
     with open(p, "w", encoding="utf-8") as f:
         f.write(content)
     return f"wrote {len(content)} characters to {path}"
 
 
-def append_file(path: str, content: str) -> str:
-    """Add text to the END of a file without erasing anything. Use this whenever the user wants to add something (a task, a line, a note) to a file. Path is relative to the workspace."""
-    p = safe_path(path)
+def append_text(workspace: Path, path: str, content: str) -> str:
+    p = safe_path(workspace, path)
     p.parent.mkdir(parents=True, exist_ok=True)
     with open(p, "a", encoding="utf-8") as f:
         f.write(content)
@@ -156,14 +153,16 @@ def append_file(path: str, content: str) -> str:
 
 
 class Sandbox:
-    def __init__(self, session_id = None, owner = "cli"):
+    def __init__(self, session_id = None, owner = "cli", workspace=None):
         if session_id is None:
             session_id = uuid.uuid4().hex[:8]
         self.name = f"agent-{owner}-{session_id}"
+        self.workspace = workspace or (WORKSPACE / owner / session_id)
         self.repl = None
         self.output = None
 
     def start(self):
+        self.workspace.mkdir(parents=True, exist_ok=True)
         subprocess.run(
             [
                 "docker",
@@ -182,7 +181,7 @@ class Sandbox:
                 "-v",
                 f"{(HERE / 'repl.py').resolve()}:/sandbox/repl.py:ro",
                 "-v",
-                f"{WORKSPACE.resolve()}:/work",
+                f"{self.workspace.resolve()}:/work",
                 "--cpus",
                 "1",
                 "--cap-drop",
@@ -214,6 +213,10 @@ class Sandbox:
     def restart(self):
         self.stop()
         self.start()
+
+    def discard(self):
+        self.stop()
+        shutil.rmtree(self.workspace, ignore_errors=True)
 
     def run(self, code: str) -> str:
         if "\n" not in code and "\\n" in code:
@@ -259,6 +262,24 @@ DANGEROUS = {"write_file", "run_python"}
 
 
 def make_tools(sandbox) -> dict:
+    ws = sandbox.workspace
+
+    def read_file(path: str) -> str:
+        """reads a text file using its name from the workspace folder where path is relative to workspace and returns its content. use this when the user asks about a file"""
+        return read_text(ws, path)
+
+    def list_files(path: str = "") -> str:
+        """lists all the file available in the workspace from an optional folder inside the workspace, which defaults to the workspace itself."""
+        return list_dir(ws, path)
+
+    def write_file(path: str, content: str) -> str:
+        """Write text to a file in the workspace (path is relative to the workspace). Warning: this REPLACES the file's entire contents if it already exists. To add to a file, use append_file."""
+        return write_text(ws, path, content)
+
+    def append_file(path: str, content: str) -> str:
+        """Add text to the END of a file without erasing anything. Use this whenever the user wants to add something (a task, a line, a note) to a file. Path is relative to the workspace."""
+        return append_text(ws, path, content)
+
     def run_python(code: str) -> str:
         """Run Python code in this session's isolated sandbox, like a notebook. Variables, functions and imports are KEPT between calls, so you can build on earlier code. The value of the last line is shown automatically (no print needed), and print() output comes back too. There is no internet, so don't try to download anything. The current folder (/work) is the same folder the file tools use: files made with write_file can be imported here, and files saved here show up in list_files. Use this for calculations, data processing or testing code."""
         return sandbox.run(code)

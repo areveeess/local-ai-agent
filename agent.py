@@ -1,4 +1,4 @@
-from config import MAX_ROUNDS, SYSTEM_PROMPT, MODEL
+from config import MAX_ROUNDS, SYSTEM_PROMPT, MODEL, WORKSPACE
 from tools import make_tools, DANGEROUS, Sandbox
 from llm import client, function_to_schema
 import json
@@ -8,7 +8,7 @@ from rich.markdown import Markdown
 from rich.markup import escape
 from rich.syntax import Syntax
 from rich.panel import Panel
-from openai import APIError
+
 
 console = Console()
 
@@ -104,7 +104,7 @@ def agent_turn(message: list, user_text: str, tools: dict, approve, on_tool) -> 
 
 
 def main():
-    sandbox = Sandbox()
+    sandbox = Sandbox(workspace=WORKSPACE / "cli")
     tools = make_tools(sandbox)
     message = [{"role": "system", "content": SYSTEM_PROMPT}]
     status = console.status("thinking...")

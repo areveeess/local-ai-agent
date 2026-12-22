@@ -1,13 +1,13 @@
 import pytest
 import tools
-
+from types import SimpleNamespace
 from pathlib import Path
 from config import WORKSPACE
-from tools import add_numbers, safe_path
+from tools import add_numbers, safe_path, make_tools
 
 
 def test_add_numbers_ints():
-    assert add_numbers(2, 3) == 5          
+    assert add_numbers(2, 3) == 5
 
 
 def test_add_numbers_strings():
@@ -15,51 +15,66 @@ def test_add_numbers_strings():
 
 
 def test_safe_path_normal_file():
-    p = safe_path("notes.txt")                  
+    p = safe_path(WORKSPACE, "notes.txt")
     assert p.is_relative_to(WORKSPACE.resolve())
 
 
 def test_safe_path_tricky_but_safe():
-    p = safe_path("../workspace/notes.txt")
+    p = safe_path(WORKSPACE, "../workspace/notes.txt")
     assert p.is_relative_to(WORKSPACE.resolve())
 
 
 def test_safe_path_blocks_traversal():
-    with pytest.raises(ValueError):          
-        safe_path("../../passwords.txt")     
+    with pytest.raises(ValueError):
+        safe_path(WORKSPACE, "../../passwords.txt")
 
 
 def test_safe_path_blocks_absolute():
-    with pytest.raises(ValueError):  
-        safe_path(str(Path(__file__).resolve()))
+    with pytest.raises(ValueError):
+        safe_path(WORKSPACE, str(Path(__file__).resolve()))
 
-def test_write_then_read(tmp_path, monkeypatch):
-    monkeypatch.setattr(tools, "WORKSPACE", tmp_path)    
 
-    tools.write_file("hello.txt", "hi there")           
-    assert tools.read_file("hello.txt") == "hi there"   
+def test_write_then_read(tmp_path):
+    tools.write_text(tmp_path, "hello.txt", "hi there")
+    assert tools.read_text(tmp_path, "hello.txt") == "hi there"
 
-def test_append(tmp_path, monkeypatch):
-    monkeypatch.setattr(tools, "WORKSPACE", tmp_path)
-    tools.write_file("hello.txt", "a\n")
-    tools.append_file("hello.txt", "b\n")
-    assert tools.read_file("hello.txt") == "a\nb\n"
 
-def test_write_overwrite(tmp_path, monkeypatch):
-    monkeypatch.setattr(tools, "WORKSPACE", tmp_path)
-    tools.write_file("hello.txt", "old")
-    tools.write_file("hello.txt", "new")
-    assert tools.read_file("hello.txt") == "new"
+def test_append(tmp_path):
+    tools.write_text(tmp_path, "hello.txt", "a\n")
+    tools.append_text(tmp_path, "hello.txt", "b\n")
+    assert tools.read_text(tmp_path, "hello.txt") == "a\nb\n"
 
-def test_missing_file_raises_error(tmp_path,monkeypatch):
-    monkeypatch.setattr(tools, "WORKSPACE", tmp_path)
+
+def test_write_overwrite(tmp_path):
+    tools.write_text(tmp_path, "hello.txt", "old")
+    tools.write_text(tmp_path, "hello.txt", "new")
+    assert tools.read_text(tmp_path, "hello.txt") == "new"
+
+
+def test_missing_file_raises_error(tmp_path):
     with pytest.raises(FileNotFoundError):
-        tools.read_file("hello.txt")
+        tools.read_text(tmp_path, "hello.txt")
 
-def test_list_files(tmp_path,monkeypatch):
-    monkeypatch.setattr(tools, "WORKSPACE", tmp_path)
-    tools.write_file("hello.txt", "a\n")
-    tools.write_file("hi.txt", "b\n")
-    result = tools.list_files()
+
+def test_list_files(tmp_path):
+    tools.write_text(tmp_path, "hello.txt", "a\n")
+    tools.write_text(tmp_path, "hi.txt", "b\n")
+    result = tools.list_dir(tmp_path)
     assert "hello.txt" in result and "hi.txt" in result
 
+
+def test_sessions_cannot_see_each_others_files(tmp_path):
+    a = SimpleNamespace(workspace=tmp_path / "a")
+    b = SimpleNamespace(workspace=tmp_path / "b")
+    a.workspace.mkdir()
+    b.workspace.mkdir()
+    tools_a = make_tools(a)
+    tools_b = make_tools(b)
+
+    tools_a["write_file"]("secret.txt", "top secret")
+
+    assert "secret.txt" not in tools_b["list_files"]()
+    with pytest.raises(FileNotFoundError):
+        tools_b["read_file"]("secret.txt")
+    with pytest.raises(ValueError):
+        tools_b["read_file"]("../a/secret.txt")       # can't climb into A's folder either

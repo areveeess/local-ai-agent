@@ -1,7 +1,7 @@
 from fastapi import FastAPI, HTTPException, Depends, APIRouter
 from fastapi.security import APIKeyHeader
 from tools import get_current_time, add_numbers, Sandbox, make_tools
-from config import API_KEY, SYSTEM_PROMPT, MAX_SESSIONS,SESSION_IDLE_TIMEOUT, HIDE_DOCS, APPROVAL_TIMEOUT, HERE
+from config import API_KEY, SYSTEM_PROMPT, MAX_SESSIONS,SESSION_IDLE_TIMEOUT, HIDE_DOCS, APPROVAL_TIMEOUT, HERE, WORKSPACE
 from pydantic import BaseModel
 import uuid
 import subprocess
@@ -11,6 +11,7 @@ import secrets
 import time
 import threading
 from fastapi.responses import FileResponse
+import shutil
 
 api_key_header = APIKeyHeader(name="X-API-Key", auto_error=False)
 
@@ -55,7 +56,7 @@ def expire_idle_sessions():
             expired.append(session_id)
 
     for session_id in expired:                         
-        SESSIONS[session_id]["sandbox"].stop()
+        SESSIONS[session_id]["sandbox"].discard()
         del SESSIONS[session_id]                         
 
 @asynccontextmanager
@@ -63,9 +64,10 @@ async def lifespan(app):
     if not API_KEY:
         raise RuntimeError("AGENT_API_KEY is not set. Put it in .env before starting the server.")
     cleanup_leftover_sandboxes()
+    shutil.rmtree(WORKSPACE / "server", ignore_errors=True)
     yield
     for session in SESSIONS.values():
-        session["sandbox"].stop()
+        session["sandbox"].discard()
 
 app = FastAPI(lifespan=lifespan, docs_url=None if HIDE_DOCS else "/docs", redoc_url= None if HIDE_DOCS else "/redoc", openapi_url=None if HIDE_DOCS else "/openapi.json", )
 SESSIONS = {}
@@ -116,7 +118,7 @@ def delete_session(session_id: str):
         if session_id not in SESSIONS:
             raise HTTPException(status_code=404, detail="Session Not Found")
 
-        SESSIONS[session_id]["sandbox"].stop()
+        SESSIONS[session_id]["sandbox"].discard()
         del SESSIONS[session_id]
     return {"deleted": session_id}
 
