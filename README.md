@@ -26,22 +26,23 @@ A tool-using AI agent harness built from scratch in Python. It runs either fully
   | `run_python` | Run model-written Python in the session's sandbox, like a notebook cell (**needs approval**) |
 - **Sandboxed code execution that works like a notebook.** Each session gets one Docker container with no network and a memory limit, running a small Python kernel (`repl.py`). Variables, functions and imports survive between calls, and the value of the last line is shown automatically, so the model doesn't need `print`.
 - **Recovers from stuck or crashed code.** An infinite loop is stopped after 10 seconds and code that runs out of memory is detected. Either way the kernel restarts automatically and the model is told exactly what was lost (variables) and what's safe (files). The agent never freezes.
-- **Shared workspace.** The workspace folder is mounted into the container as `/work`. A file saved with `write_file` can be imported in Python, and files that Python creates show up in `list_files`.
-- **Sandboxed file access.** The agent can only touch files inside `workspace/`.
+- **A private workspace per session.** Each session has its own folder, used by the file tools and mounted into its container as `/work`. A file saved with `write_file` can be imported in Python, and files that Python creates show up in `list_files`, but no session can see another session's files.
+- **Sandboxed file access.** The agent can only touch files inside its own session's workspace folder.
 - **Human-in-the-loop approval, in the terminal and over HTTP.** `write_file` and `run_python` pause before running. In the terminal they ask `allow? (y/n)`, with code shown in a box with syntax colouring and line numbers. Over the web API, the message request waits while the person reads the pending call from one endpoint and answers through another.
 - **A chat page in the browser.** Open the server's address to chat, see each tool call, and approve or refuse code on a card that shows exactly what will run.
 - **Error recovery.** Tool errors are sent back to the model instead of crashing the program, so the model can retry or explain.
 - **Repeat-call detection.** The harness refuses to run the same tool with the same arguments twice in one question, which stops small models from looping.
 - **Terminal UI with [rich](https://github.com/Textualize/rich).** A coloured prompt, a "thinking..." spinner while the model works, dimmed tool logs, a highlighted approval prompt, and answers rendered as Markdown (bold, lists, code).
 - **Visible tool log.** Every tool call is shown with its arguments and result. Long results are shortened on screen, but the model still receives the full text.
-- **Web API with [FastAPI](https://fastapi.tiangolo.com/).** Create a session, send it messages, delete it. Each session has its own conversation, its own Docker sandbox and its own Python variables, so several users can work at once without seeing each other's state.
+- **Web API with [FastAPI](https://fastapi.tiangolo.com/).** Create a session, send it messages, delete it. Each session has its own conversation, its own Docker sandbox, its own files and its own Python variables, so several users can work at once without seeing each other's state.
 - **One agent, two interfaces.** The terminal chat and the web API call the same `agent_turn()` function. Only the input, output and approval handling differ.
 - **Protected API.** Every endpoint needs an API key in the `X-API-Key` header, and the server refuses to start at all if no key is configured.
 - **Resource limits for sessions.** Only a fixed number of sessions (and so containers) can exist at once, and sessions that sit idle are reclaimed so abandoned ones can't hold the slots forever.
 - **No leftover containers.** Sandboxes are removed when a session is deleted, when the server stops or reloads, and (for anything left by a crash) the next time the server starts. Containers are named after their owner and session (`agent-server-<session id>`, `agent-cli-<id>`), so the server only ever cleans up its own.
 - **Any model, one setting.** The agent talks the OpenAI-compatible chat API, so the same code runs on local Ollama or a hosted provider. Three settings in `.env` choose the backend, and with none set it falls back to local Ollama.
 - **Survives model service errors.** A rejected request, an unknown model, a rate limit or a dropped connection becomes a readable reply instead of a crash.
-- **Unit tests.** 17 pytest tests cover the sandbox, the file tools, the repeat detection and tool-schema generation. None of them need the LLM.
+- **Automated tests.** 30 pytest tests cover the agent loop (with a scripted fake model), the real Docker sandbox, the file tools, session isolation and tool-schema generation. None of them need an LLM or an API key, and all of them run on every push.
+- **An evaluation harness.** `eval.py` runs the same 25 questions through each model and scores the answers and the tools used (see [Evaluation](#evaluation)).
 
 ## How it works
 
@@ -65,7 +66,7 @@ flowchart TD
 
 1. The user's message is added to a `messages` list that holds the whole conversation.
 2. The list is sent to the model along with a JSON schema for every registered tool. `function_to_schema()` builds each schema from the function's **type hints and docstring**.
-3. If the model replies with `tool_calls`, the harness checks each call against the calls already made for this question. A new call goes to `run_tool()`, which looks the tool up by name in the `TOOLS` registry, asks for approval if it's dangerous, and runs it with `func(**args)`. The result is appended as a `tool` message.
+3. If the model replies with `tool_calls`, the harness checks each call against the calls already made for this question. A new call goes to `run_tool()`, which looks the tool up by name in the session's tools dictionary, asks for approval if it's dangerous, and runs it with `func(**args)`. The result is appended as a `tool` message.
 4. Steps 2–3 repeat until the model answers without a tool call, or the round limit (10) is reached.
 
 All of this happens inside `agent_turn(message, user_text, tools, approve, on_tool)`, which returns the final reply as a string and never reads input or prints anything. The caller passes in two **callbacks**: `approve(name, args)` decides whether a dangerous tool may run, and `on_tool(name, args, result)` reports each tool call. The terminal's callbacks show a panel and ask `allow? (y/n)`. The web server's approval callback publishes the pending call and waits for an answer from a separate request, and its log callback collects tool calls into the JSON response.
@@ -84,10 +85,13 @@ local-ai-agent/
 │   └── index.html   # the chat page (plain HTML, CSS and JavaScript, no build step)
 ├── llm.py           # the model client and function_to_schema()
 ├── repl.py          # the Python kernel that runs inside the sandbox container
-├── test_tools.py    # tests for the sandbox and the tools
-├── test_agent.py    # tests for repeat-call fingerprints
+├── eval.py          # runs the evaluation questions through each model and scores them
+├── questions.json   # the 25 evaluation questions, with expected answers and tools
+├── test_tools.py    # tests for path safety, the file tools and session isolation
+├── test_sandbox.py  # tests that run code in a real Docker sandbox
+├── test_agent.py    # tests for the agent loop (fake model) and repeat-call fingerprints
 ├── test_llm.py      # tests for tool-schema generation
-├── workspace/       # the only folder the agent can read and write
+├── workspace/       # agent files: cli/ for the terminal, server/<session id>/ for each web session
 └── .env             # your API key (ignored by git, never committed)
 ```
 
@@ -96,7 +100,7 @@ local-ai-agent/
 ### Safety
 
 **Sandboxing by resolving paths, not by filtering strings.**
-Blocking any path that contains `..` is not enough. It misses absolute paths like `C:/Users/.../passwords.txt` and wrongly blocks safe paths like `workspace/../workspace/notes.txt`. Instead, every path is joined onto the workspace folder, fully resolved with `Path.resolve()`, and then checked with `is_relative_to(WORKSPACE)`. The workspace is the model's whole world, so `../agent.py` is refused.
+Blocking any path that contains `..` is not enough. It misses absolute paths like `C:/Users/.../passwords.txt` and wrongly blocks safe paths like `workspace/../workspace/notes.txt`. Instead, every path is joined onto the session's workspace folder, fully resolved with `Path.resolve()`, and then checked with `is_relative_to()` against that folder. The workspace is the model's whole world, so `../agent.py` is refused.
 
 **Security lives in code, not in the model's judgement.**
 During testing, the model sometimes refused suspicious paths on its own, but a different model or a prompt injection could just as easily make it call the tool. So every check is enforced by the harness.
@@ -124,6 +128,7 @@ Models sometimes send numbers as strings (`"48213"`), invent tool names, or inve
 | a fork bomb (code that starts processes until the machine can't start any more) | `--pids-limit 64` | starting 100 `sleep` processes fails with `BlockingIOError: Resource temporarily unavailable`, and the same kernel still answers `2 + 2` afterwards |
 | one session slowing down every other | `--cpus 1` | |
 | extra Linux permissions inside the container | `--cap-drop ALL` and `--security-opt no-new-privileges` | `x = 42` then `x * 2` still gives `84`, so the kernel doesn't need any of them |
+| running as root inside the container | `--user` with the host user's ID (on Linux and macOS) | the sandbox tests read and run code in the workspace on Linux in CI |
 
 **How the sandbox evolved: one container per call, then per session, then a kernel.**
 1. **A throwaway container per call** (`docker run --rm`). Safe and simple, but anything the model made was gone by the next call, so it kept calling functions it had defined earlier and getting `NameError`s.
@@ -143,7 +148,7 @@ The harness starts it with `subprocess.Popen(["docker", "exec", "-i", ..., "pyth
 **Time limits need a thread.**
 `readline()` waits forever, so an infinite loop would freeze the whole agent. A background **reader thread** reads the kernel's stdout and puts each line into a `queue.Queue`, and `run_python` waits with `queue.get(timeout=10)`. If nothing arrives, it gets `queue.Empty`. If the kernel dies (for example, killed for using too much memory), the reader thread puts an empty string on the queue as a signal. In both cases the harness restarts the sandbox and tells the model clearly that **all variables, functions and imports are gone, but files in `/work` are still there**. Without that, the model kept using variables that no longer existed. In testing, it did re-create its variables after being told.
 
-Restarting the whole container is safe because the files in `/work` aren't really in the container. They live in `workspace/` on the host, and the container only sees them through the mount.
+Restarting the whole container is safe because the files in `/work` aren't really in the container. They live in the session's workspace folder on the host, and the container only sees them through the mount.
 
 Each reader thread is given **its own** process and queue as arguments instead of reading the module-level globals. After a restart, the old thread finishes off the dying process and puts `""` on *its* queue. If it used the global, that `""` would land in the *new* queue, and the next good call would look like a crash. This is a race condition that would only show up occasionally.
 
@@ -151,7 +156,7 @@ Each reader thread is given **its own** process and queue as arguments instead o
 The first time limit was `subprocess.run(..., timeout=10)`. That only stops the `docker` *client* process, and the code kept running inside the Docker daemon: an infinite loop was still burning CPU minutes later. That's why every version of the time limit has to stop the code where it actually runs, not just the program that asked for it.
 
 **Two file systems, joined by a mount.**
-After the switch to a session container, the model saved `helpers.py` with `write_file`, then got `ModuleNotFoundError` when importing it in Python. The file tools write to `workspace/` on the host, and the container couldn't see that folder. Mounting it with `-v <workspace>:/work` makes them one folder, seen from both sides. Only that folder is shared, so the container still can't see anything else on the host.
+After the switch to a session container, the model saved `helpers.py` with `write_file`, then got `ModuleNotFoundError` when importing it in Python. The file tools write to a folder on the host, and the container couldn't see that folder. Mounting it with `-v <workspace>:/work` makes them one folder, seen from both sides. Only that folder is shared, so the container still can't see anything else on the host.
 
 **The mount opened a side door, so `run_python` now needs approval.**
 With a writable mount, Python code could overwrite workspace files without ever going through `write_file`'s approval prompt. I considered three options: a read-only mount (safe, but code can't save anything), a writable mount with no approval (smooth, but it bypasses the permission system), or a writable mount with `run_python` added to `DANGEROUS`. I chose the third, so nothing changes my files without me seeing it first. Because approval only works if the code is readable, the prompt shows it with `rich.syntax.Syntax` (colours and line numbers) inside a `Panel`, instead of a one-line string full of `\n`.
@@ -178,26 +183,34 @@ The agent loop moved out of `main()` into `agent_turn()`, which takes the conver
 **From globals to a `Sandbox` class.**
 The container name, the `Popen` handle and the reply queue used to be module-level variables, so there could only ever be one sandbox. They're now attributes of a `Sandbox` object (`self.name`, `self.repl`, `self.output`) with `start`, `stop`, `restart` and `run` methods. Tested directly: two `Sandbox` objects running at once, with `x = 1` in one and `x = 2` in the other, each keeps its own value.
 
-**Per-session tools with a closure.**
-The `run_python` tool has to talk to *its own session's* sandbox, but the model calls tools by name from a dictionary. `make_tools(sandbox)` builds a new tools dictionary for each session, with an inner `run_python` that remembers the sandbox it was created with. The inner function must keep the name `run_python` and the full docstring, because `function_to_schema()` builds the tool description the model sees from those.
+**Per-session tools with closures.**
+The `run_python` tool has to talk to *its own session's* sandbox, but the model calls tools by name from a dictionary. `make_tools(sandbox)` builds a new tools dictionary for each session, with an inner `run_python` that remembers the sandbox it was created with, and inner file tools that remember that session's folder. The inner functions must keep their names and full docstrings, because `function_to_schema()` builds the tool description the model sees from those.
+
+**One workspace per session, after getting it wrong.**
+At first every session had its own container and variables, but they all mounted the same `workspace/` folder, so one session could list and read another's files. Now each web session gets `workspace/server/<session id>/`, used by both the file tools and the container's mount. Fixing only one of them would have left the other open.
+- **The folder is never a tool parameter.** If the model could pass a workspace, it could ask for someone else's. The folder is fixed when the tools are created, and the model never sees it.
+- **Files last as long as the session.** Ending a session removes its folder along with its container.
+- **The terminal agent keeps its files** in `workspace/cli/` between runs, because there's only one user.
+
+A test creates two sessions' tools, writes a file in one, and checks that the other can't list it, read it by name, or reach it with `../a/secret.txt`.
 
 **Sessions.**
-`POST /sessions` creates a `Sandbox`, starts it, builds its tools, and stores them with a fresh message list under a random ID. `POST /sessions/{id}/messages` calls `agent_turn` with that session's conversation and tools. `DELETE /sessions/{id}` stops the sandbox. Unknown IDs get a `404`, not a crash. Tested over HTTP: one session's `x` stayed `42` across several requests while a second session had `x = 1`.
+`POST /sessions` creates a `Sandbox`, starts it, builds its tools, and stores them with a fresh message list under a random ID. `POST /sessions/{id}/messages` calls `agent_turn` with that session's conversation and tools. `DELETE /sessions/{id}` stops the sandbox and deletes its files. Unknown IDs get a `404`, not a crash. Tested over HTTP: one session's `x` stayed `42` across several requests while a second session had `x = 1`.
 
 **Cleaning up after every way the server can end.**
 `fastapi dev` restarts the server whenever a file is saved. In testing, that wiped the in-memory `SESSIONS` dictionary but left the Docker containers running, so they became orphans that nothing would ever delete. Cleanup now happens in three places:
 
 | How the session or server ends | What cleans up |
 |---|---|
-| a `DELETE` request | that session's sandbox is stopped |
-| Ctrl+C or a reload | FastAPI's `lifespan` stops every session's sandbox on shutdown |
-| a crash or a killed process | on the next startup, `lifespan` removes every container whose name starts with `agent-server-` |
+| a `DELETE` request | that session's container and workspace folder are removed |
+| Ctrl+C or a reload | FastAPI's `lifespan` removes every session's container and folder on shutdown |
+| a crash or a killed process | on the next startup, `lifespan` removes every container whose name starts with `agent-server-`, and the leftover `workspace/server/` folder |
 
 I tested the startup cleanup by creating a fake orphan by hand (`docker run -d --name <prefix>-test ...`) and starting the server: it was gone.
 
 **Put the information you'll need later into the name.**
 At first, every container was called `agent-session-<random id>`, and that caused two problems:
-- **You couldn't tell which session a container belonged to.** The API returned one ID and Docker showed a different one, because `Sandbox` generated its own. Now `Sandbox(session_id=..., owner=...)` takes the session's ID, so `docker ps` shows `agent-server-46e8e08f` for session `46e8e08f`. Both arguments default to the safe choice (`None` means "generate one", and the owner defaults to `"cli"`), so the terminal agent still just calls `Sandbox()`. The default is `None` and the ID is generated *inside* `__init__`, because a default like `uuid.uuid4()` in the `def` line would be computed only once and every sandbox would get the same name.
+- **You couldn't tell which session a container belonged to.** The API returned one ID and Docker showed a different one, because `Sandbox` generated its own. Now `Sandbox(session_id=..., owner=...)` takes the session's ID, so `docker ps` shows `agent-server-46e8e08f` for session `46e8e08f`. Both arguments default to the safe choice (`None` means "generate one", and the owner defaults to `"cli"`), so the terminal agent only has to say which folder to use. The default is `None` and the ID is generated *inside* `__init__`, because a default like `uuid.uuid4()` in the `def` line would be computed only once and every sandbox would get the same name.
 - **The server's startup cleanup killed the terminal agent's sandbox.** Both programs used the same prefix, so starting the server while `agent.py` was running would remove the terminal agent's container. Now the prefix records the owner (`agent-server-` or `agent-cli-`), and the cleanup only matches its own. Tested by starting `agent.py`, then the server: the `agent-cli-...` container survived.
 
 The name is also set **once**, in `__init__`. An earlier version picked a new name in `start()`, so a timeout restart gave the session a different container name. Now, after a restart, Docker shows a brand-new container ID but the **same** name: one session, one identity, however many restarts.
@@ -232,7 +245,7 @@ Every session is a running container, so a buggy client or a leaked key could st
 Tested: three sessions are created, the fourth gets `429`, `docker ps` shows exactly three containers, and deleting one frees a slot.
 
 **Idle sessions expire.**
-The limit created a new problem: a client that creates sessions and disappears holds the slots forever. Each session now records when it was last used, and sessions idle longer than `SESSION_IDLE_TIMEOUT` are stopped and removed.
+The limit created a new problem: a client that creates sessions and disappears holds the slots forever. Each session now records when it was last used, and sessions idle longer than `SESSION_IDLE_TIMEOUT` are removed, along with their containers and files.
 - **Lazy, not background.** The sweep runs at the start of `POST /sessions`, exactly when a free slot is needed, and *before* the limit check (otherwise a full server would refuse the request before freeing anything). A background thread would free memory sooner, but it would change `SESSIONS` while request threads are reading it.
 - **`time.monotonic()`, not the clock.** Wall-clock time can jump (clock sync, daylight saving), which could make an idle time negative. Monotonic time only goes up, so the difference between two readings is always the real elapsed time.
 - **Refreshed at both ends of a message.** A model turn can take a minute, so `last_used` is updated when the request arrives and again when it finishes. Otherwise a session that was idle for a while and then started a long turn could be swept while it was working.
@@ -276,7 +289,9 @@ I planned to add retry-with-backoff for rate limits, then read the `openai` pack
 **Two layers catch a bad tool call.** Ollama passes broken arguments straight through, so the harness's own JSON check catches them. Groq validates arguments against the schema on its own servers and rejects the request first, so the API error handler catches them. Which layer fires depends on the backend.
 
 **Give a rejected call a second chance.**
-At first, a call rejected by Groq ended the whole turn with an error, while the same mistake on Ollama reached `run_tool` and came back to the model as a message it could fix. In testing, `qwen/qwen3.8-27b` sent `search_wiki` without its `topic` argument in some runs, and called a tool named `add_number` (no "s") in others. Now a `400` whose message says "tool call validation failed" is sent back to the model once, with the provider's reason, and the loop runs again. This is a different case from not retrying broken calls: a plain retry sends the same input, but this one adds the reason it failed, which is the same thing that makes every other repair message work. `BadRequestError` is caught *before* `APIError`, because Python uses the first `except` that matches and a `400` is also an `APIError`. Only one repair is allowed per message, and it uses up a round, so it can't loop. Two limits: matching the error text is specific to Groq's wording (other providers fall through to the normal error reply), and the repair message is sent as a user message because not every provider accepts a system message in the middle of a conversation.
+At first, a call rejected by Groq ended the whole turn with an error, while the same mistake on Ollama reached `run_tool` and came back to the model as a message it could fix. In testing, `qwen/qwen3.8-27b` sent `search_wiki` without its `topic` argument in some runs, and called a tool named `add_number` (no "s") in others. Now a `400` that says "tool call validation failed" is sent back to the model once, with the provider's reason, and the loop runs again. This is a different case from not retrying broken calls: a plain retry sends the same input, but this one adds the reason it failed, which is the same thing that makes every other repair message work. `BadRequestError` is caught *before* `APIError`, because Python uses the first `except` that matches and a `400` is also an `APIError`. Only one repair is allowed per message, and it uses up a round, so it can't loop. Two limits: matching the error text is specific to Groq's wording (other providers fall through to the normal error reply), and the repair message is sent as a user message because not every provider accepts a system message in the middle of a conversation.
+
+The evaluation later found a second kind of rejection that this missed: `gpt-oss-20b` sent arguments that weren't valid JSON, Groq answered "Failed to parse tool call arguments as JSON", and the turn ended with an error. Both messages are now repaired the same way, and a test covers each.
 
 **Temperature 0, and how I found out it wasn't the bug.**
 After the switch, the local model started stopping after a search to ask me questions. The new endpoint's sampling defaults were the first suspect, so I set `temperature=0` and changed nothing else. It still stopped, which ruled temperature out (the real cause is under *Research quality*). It stayed at 0 anyway: tool-calling agents want the most likely choice every time, and it makes tests repeatable, which is exactly what let one run rule temperature out.
@@ -353,10 +368,41 @@ Two tool messages misled the model. When no `focus` was given, the result starte
 I tried streaming with `stream=True`. It works, but tool calls arrive in one chunk and must be collected rather than read from the final chunk, and Markdown has to be redrawn as the text grows. I chose a "thinking..." spinner and a single, fully rendered Markdown answer instead, because it looks cleaner and keeps the loop simpler.
 
 **Tests that don't need the LLM.**
-The model is unpredictable, so the parts that must never break are tested directly with pytest. File-tool tests use pytest's `tmp_path` fixture and `monkeypatch` to point the workspace at a fresh temporary folder, so tests never touch real files and never leave anything behind.
+The model is unpredictable, so the parts that must never break are tested directly with pytest. File-tool tests pass pytest's `tmp_path` folder straight in as the workspace, so tests never touch real files and never leave anything behind.
+
+**Testing the agent loop with a fake model.**
+`agent_turn` is the most important function, but a real model is slow, costs tokens and doesn't always answer the same way. The tests replace the client with a fake one that returns scripted replies, so the model is fake but the loop under test is real. They check that a tool's result reaches the model, an unknown tool doesn't crash the loop, a **denied tool never runs**, a rejected call is repaired only once, and endless tool calls stop at the round limit.
+
+**Testing the real sandbox in CI.**
+The sandbox tests start real containers with the same security flags the agent uses. They check that code runs, variables persist, the network is blocked, the workspace is visible from inside, and a timeout restarts the kernel without losing files. They're skipped when Docker isn't running.
 
 **CI caught a bug my laptop never could.**
 GitHub Actions runs the tests on a clean Linux machine on every push. The first real run failed one test: it checked that `safe_path("C:/Windows/win.ini")` is blocked. On Windows that's an absolute path. On Linux there are no drive letters, so it's a *relative* path to a folder called `C:` inside the workspace, and allowing it is correct. `safe_path` was fine; the test had a Windows-only idea of what an absolute path looks like, and my server would run on Linux. The test now builds a real absolute path on any OS with `Path(__file__).resolve()` (the test file itself, which sits outside the workspace). An earlier run failed for a different reason: `astral-sh/setup-uv@v10` doesn't exist, because that action only publishes exact version tags. It's pinned to an exact version now, which is also safer: a short tag can be moved to point at new code, so pinning controls exactly which third-party code runs in my pipeline.
+
+**Then it caught a real one.**
+The first CI run of the sandbox tests failed with `PermissionError`: the container couldn't open files in its own workspace. On Linux, files belong to a user ID, and `--cap-drop ALL` removes root's power to ignore file permissions, so root inside the container was locked out of files owned by the host user. Docker Desktop on Windows doesn't enforce this, so everything passed on my laptop and would have broken on a Linux server. The container now runs with the host user's ID (`--user`), which fixes access and means model-written code no longer runs as root there.
+
+## Evaluation
+
+`eval.py` asks each model the same 25 questions through the real agent loop, tools and sandbox: arithmetic, computation, Wikipedia facts, files and multi-step tasks. An answer is correct if it contains the expected text.
+
+| Model | Correct |
+|---|---|
+| `qwen2.5:7b` (local) | 24/25 |
+| `qwen/qwen3.8-27b` (Groq) | 18/18 (7 still to run) |
+| `openai/gpt-oss-20b` (Groq) | 22/22 (3 still to run) |
+
+*The Groq runs are incomplete because of the free tier's limit of 100 requests per day for each model.*
+
+- **The accuracy scores are too close to rank the models.** One question is worth 4 points, and scores can move by a question between runs.
+- **They differ in how they use tools.** The local model used the expected tools on every question. The hosted models answered some factual questions from memory. Those answers were correct, but not grounded in a source.
+- **The local model's one miss:** asked how old Ada Lovelace was when she died, it found both dates, wrote "Let's calculate her age:" and stopped.
+
+**A broken check looks exactly like a weak model.** In the first run, Mount Everest's height failed for all three models. Two had answered 8,848.86 m, but the check expected 8849. Other correct answers failed because they were written as `8 766` instead of `8766`. Reading every failed reply, not just the scores, is what separated bad checks from real mistakes.
+
+**"Couldn't ask" isn't "got it wrong".** A rate limit first showed up as seven wrong answers in a row, including the capital of Australia. The script now stops at a rate limit, leaves those questions unscored, and continues from there on the next run.
+
+The evaluation approves every tool call automatically. That's acceptable only because the questions are my own and the code runs in the sandbox.
 
 ## Limitations
 
@@ -371,7 +417,6 @@ These are things I've observed and haven't solved yet:
 - **Partial answers.** For a two-part question, the model sometimes answers only one part, even when the source covers both.
 - **A timeout or crash wipes all variables.** Stopping stuck code means restarting the kernel, so everything in memory is lost. The model is told, and files are kept, but long setups have to be re-run.
 - **Lots of approvals.** Every code run asks for approval, which is safe but adds up over a long session.
-- **The sandbox has no automated tests.** It was tested directly with `uv run python -c "..."` (no model), but those checks aren't in the pytest suite, because they need Docker running.
 - **The model sometimes refuses test code.** It wouldn't run a deliberately huge allocation to test the memory limit, so harness failure paths are tested by calling the tools directly instead.
 - **Quotes in the question can break tool calls.** Asking to count the vowels in `"supercalifragilistic"` (with quotes) made the model produce a tool call that couldn't be read, so the reply was empty. The same question without quotes worked. The harness now shows a warning instead of printing nothing.
 - **Approval fatigue.** A permission prompt only helps if the user actually reads it. It's easy to press `y` on a bad write.
@@ -386,9 +431,9 @@ These are things I've observed and haven't solved yet:
 - **An approval exactly at the timeout can be misreported.** If an approval arrives in the same instant the wait times out, the waiter may already have read the denial. The approve endpoint still replies `{"approved": true}`, although the tool didn't run. It can only fail safe, and the message reply's `tool_calls` shows what really happened.
 - **The backend settings can be mixed up.** The three model settings each have their own default, so commenting out only some of them sends a request meant for one backend to another. During testing, the Groq URL and key were active but the model line wasn't, so `qwen2.5:7b` was sent to Groq, which answered `404`. The error came back as a readable reply, and the agent prints its backend at startup, but nothing stops the server from starting with a mismatch.
 - **Expiry is lazy.** An idle session is only removed when someone creates a new session. Until then, its container keeps using memory, and it still answers messages.
-- **Sessions live in memory.** Restarting the server forgets every conversation (the cleanup removes their containers, and files in `workspace/` are kept).
+- **Sessions live in memory.** Restarting the server forgets every conversation (the cleanup removes their containers and files).
 - **Each request waits for the whole answer.** A message can take 10 seconds or more, with no progress shown to the caller.
-- **One shared workspace.** Every session's sandbox mounts the same `workspace/` folder, so sessions are separate in memory but not in files.
+- **Session files are temporary.** Ending a web session, letting it expire or restarting the server deletes its workspace, and there's no way to download files first.
 
 ## Setup
 
@@ -410,7 +455,7 @@ uv sync
 uv run agent.py
 ```
 
-Type `quit` to exit. The agent can only read and write files inside the `workspace/` folder, which also appears as `/work` inside the code sandbox. The sandbox container (and the Python kernel inside it) is created when the agent starts and deleted when it exits.
+Type `quit` to exit. The terminal agent can only read and write files inside `workspace/cli/`, which also appears as `/work` inside the code sandbox. The sandbox container (and the Python kernel inside it) is created when the agent starts and deleted when it exits.
 
 **Use a hosted model instead of Ollama:** add three lines to `.env` (any OpenAI-compatible provider works; this example uses Groq). Pick a model that supports tool use. You can list the models your key can use with `uv run python -c "from llm import client; print([m.id for m in client.models.list()])"`.
 ```
@@ -441,7 +486,7 @@ Open `http://127.0.0.1:8000/` for the chat page and paste your key there, or ope
 | `POST /sessions/{session_id}/messages` | takes `{"text": "..."}` and returns `{"reply": ..., "tool_calls": [...]}`. If the model wants a dangerous tool, the request waits for approval. `409` if the session is already answering a message. |
 | `GET /sessions/{session_id}/pending` | shows the tool call waiting for approval, or `{"pending": null}` |
 | `POST /sessions/{session_id}/approve` | takes `{"allow": true}` or `{"allow": false}` and answers the waiting call (`409` if nothing is waiting). With no answer within `APPROVAL_TIMEOUT` seconds, the call is denied. |
-| `DELETE /sessions/{session_id}` | stops the session's sandbox and forgets the session |
+| `DELETE /sessions/{session_id}` | removes the session, its sandbox and its files |
 
 Every endpoint returns `401` without a valid key, and an unknown or expired `session_id` returns `404`.
 
@@ -461,11 +506,20 @@ use python to set x = 42          (then, in a new message)  use python to show x
 uv run pytest
 ```
 
-17 tests, which run in a couple of seconds without the LLM, Docker or any API key. They also run automatically on Linux with GitHub Actions on every push and pull request (see the badge at the top).
-- **Sandbox:** blocks `../../` traversal and absolute paths, and allows tricky but safe paths like `../workspace/notes.txt`
+30 tests, which don't need an LLM or an API key. The 5 sandbox tests need Docker and are skipped if it isn't running. All of them run automatically on Linux with GitHub Actions on every push and pull request (see the badge at the top).
+- **Agent loop:** tool results, unknown tools, denied tools, repairing rejected calls and the round limit, using a scripted fake model
+- **Docker sandbox:** running code, persistent variables, no network, the mounted workspace, and recovery from a timeout
+- **Session isolation:** one session can't list, read or path-traverse into another's files
+- **Path safety:** blocks `../../` traversal and absolute paths, and allows tricky but safe paths like `../workspace/notes.txt`
 - **File tools:** write, read, append, overwrite, missing files and listing, each run in an isolated temporary folder
 - **Repeat detection:** fingerprints ignore argument order, and differ when the tool or the arguments differ
 - **Tool schemas:** required and optional parameters, type mapping, and the fallbacks for a function with no type hints or docstring
+
+To run the evaluation (it needs Docker, Ollama, and a Groq key in `.env` for the hosted models):
+```bash
+uv run python eval.py
+```
+Replies are saved to `results.json`, and running it again continues where it stopped. Delete that file after changing the questions, the prompt or the agent, so results from different versions don't mix.
 
 ## Roadmap
 
@@ -478,7 +532,11 @@ uv run pytest
 - [x] One container per session, with the workspace mounted, so files survive between calls
 - [x] A persistent Python kernel, so variables survive too and the last value is shown automatically (like Jupyter)
 - [x] Time limits and automatic restart for stuck or crashed code
-- [ ] Automated tests for the sandbox (they need Docker)
+- [x] Automated tests for the sandbox, running in CI with real containers
+- [x] A separate workspace for each session
+- [x] Tests for the agent loop with a scripted fake model
+- [x] An evaluation harness for comparing models
+- [ ] Finish the hosted models' evaluation runs
 - [x] Web API: sessions with their own conversation and sandbox, and cleanup of orphaned containers
 - [x] API key on every endpoint, failing closed when no key is set
 - [x] A limit on concurrent sessions, and expiry for idle ones
