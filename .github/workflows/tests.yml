@@ -16,3 +16,6 @@ jobs:
 
       - name: Run tests
         run: uv run pytest
+
+      - name: Pull the sandbox image
+        run: docker pull python:3.12-slim
