@@ -11,6 +11,7 @@ from rich.panel import Panel
 
 
 console = Console()
+REPAIRABLE = ("tool call validation failed", "failed to parse tool call arguments")
 
 
 def fingerprints(names: str, args: dict) -> str:
@@ -53,15 +54,15 @@ def agent_turn(message: list, user_text: str, tools: dict, approve, on_tool) -> 
                 model=MODEL, messages=message, tools=schemas, temperature=0
             )
         except BadRequestError as e:
-            if "tool call validation failed" in str(e) and not repaired:
+            if any(p in str(e).lower() for p in REPAIRABLE) and not repaired:
                 repaired = True
-                on_tool("rejected tool call", {}, e.message)          # new: makes the repair visible
+                on_tool("rejected tool call", {}, e.message)
                 message.append({
                     "role": "user",
                     "content": (
                         f"Your last tool call was rejected before it ran: {e.message} "
-                        f"The only tools that exist are: {', '.join(tools)}. "   # new: the real names
-                        "Call one of them again with every required argument."
+                        f"The only tools that exist are: {', '.join(tools)}. "
+                        "Call one of them again with valid JSON and every required argument."
                     ),
                 })
                 continue

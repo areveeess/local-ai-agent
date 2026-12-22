@@ -5,6 +5,7 @@ build/
 dist/
 wheels/
 *.egg-info
+results.json
 
 # Virtual environments
 .venv
@@ -19,7 +20,7 @@ scratch_*.py
 .agents/
 .claude/
 .impeccable/
-PRODUCT.md
+PRODUCT.md 
 skills-lock.json
 
 .vscode/

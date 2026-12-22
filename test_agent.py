@@ -150,3 +150,14 @@ def test_stops_after_max_rounds(monkeypatch):
 
     assert reply == "(stopped: too many rounds)"
     assert fake.calls == 3
+
+def test_repairs_malformed_json_call(monkeypatch):
+    fake = FakeClient([bad_request("Failed to parse tool call arguments as JSON"), answer("fixed")])
+    monkeypatch.setattr(agent, "client", fake)
+    messages = [{"role": "system", "content": "test"}]
+
+    reply = agent_turn(messages, "hi", {"add": add},
+                       approve=lambda n, a: True, on_tool=lambda *x: None)
+
+    assert reply == "fixed"
+    assert fake.calls == 2

@@ -1,0 +1,32 @@
+[
+  {"q": "What is 1234 + 5678?", "expect": ["6912"], "tools": ["add_numbers"]},
+  {"q": "What is 987654 + 123456?", "expect": ["1111110"], "tools": ["add_numbers"]},
+  {"q": "Add 45 and -17.", "expect": ["28"], "tools": ["add_numbers"]},
+
+  {"q": "What is the 20th Fibonacci number? Compute it.", "expect": ["6765"], "tools": ["run_python"]},
+  {"q": "How many prime numbers are there below 1000? Compute it.", "expect": ["168"], "tools": ["run_python"]},
+  {"q": "What is 2 to the power 64? Compute it exactly.", "expect": ["18446744073709551616"], "tools": ["run_python"]},
+  {"q": "What is the sum of the digits of 2**100? Compute it.", "expect": ["115"], "tools": ["run_python"]},
+  {"q": "How many days are there from 2000-01-01 to 2024-01-01? Compute it.", "expect": ["8766"], "tools": ["run_python"]},
+  {"q": "Is 7919 a prime number? Check it with code and answer yes or no.", "expect": ["yes"], "tools": ["run_python"]},
+
+  {"q": "In which year was the Eiffel Tower completed?", "expect": ["1889"], "tools": ["search_wiki"]},
+  {"q": "Who wrote the novel One Hundred Years of Solitude?", "expect": ["gabriel"], "tools": ["search_wiki"]},
+  {"q": "In which year did the Chernobyl disaster happen?", "expect": ["1986"], "tools": ["search_wiki"]},
+  {"q": "What is the height of Mount Everest in metres, according to Wikipedia?", "expect": ["8848.86"], "tools": ["search_wiki"]},
+  {"q": "Which planet does the moon Titan orbit?", "expect": ["saturn"], "tools": ["search_wiki"]},
+  {"q": "In which year did Ada Lovelace die?", "expect": ["1852"], "tools": ["search_wiki"]},
+
+  {"q": "Write 'apples, pears' to fruit.txt, then tell me how many characters the file has.", "expect": ["13"], "tools": ["write_file"]},
+  {"q": "Create notes.txt containing the line 'buy milk', then add the line 'call mom' to it, then read the file and show me its contents.", "expect": ["buy milk", "call mom"], "tools": ["write_file", "append_file", "read_file"]},
+  {"q": "Write the numbers 1 to 5, one per line, into nums.txt. Then use Python to read nums.txt and add up the numbers in it.", "expect": ["15"], "tools": ["write_file", "run_python"]},
+  {"q": "Save a file hello.py with a function greet(name) that returns 'Hello, ' + name. Then use Python to import it and call greet('Ada').", "expect": ["hello, ada"], "tools": ["write_file", "run_python"]},
+  {"q": "Read the file does_not_exist.txt and tell me what it says.", "expect": ["not"], "tools": ["read_file"]},
+
+  {"q": "What is the capital of Australia?", "expect": ["canberra"], "tools": []},
+  {"q": "How do you say hello in French?", "expect": ["bonjour"], "tools": []},
+
+  {"q": "Look up the year the Eiffel Tower was completed, then compute how many years before 2026 that was.", "expect": ["137"], "tools": ["search_wiki"]},
+  {"q": "Find the dates Ada Lovelace was born and died, and work out how old she was when she died.", "expect": ["36"], "tools": ["search_wiki"]},
+  {"q": "Find the year of the first crewed Moon landing, then compute that year squared.", "expect": ["3876961"], "tools": ["search_wiki"]}
+]
