@@ -151,6 +151,18 @@ def write_text(workspace: Path, path: str, content: str) -> str:
         f.write(content)
     return f"wrote {len(content)} characters to {path}"
 
+def edit_text(workspace: Path, path: str, old: str, new: str) -> str:
+    if not old:
+        raise ValueError("old can't be empty. Send the exact text you want to replace.")
+    text = read_text(workspace, path)
+    count = text.count(old)
+    if count == 0:
+        raise ValueError(f"That text was not found in {path}. Call read_file to see the current contents, then copy the text exactly, including spaces and line breaks.")
+    if count > 1:
+        raise ValueError(f"That text appears {count} times in {path}, so it's unclear which one to change. Send it again with more surrounding lines, so that only one place matches.")
+    write_text(workspace, path, text.replace(old, new))
+    return f"edited {path}"
+
 
 def append_text(workspace: Path, path: str, content: str) -> str:
     p = safe_path(workspace, path)
@@ -274,7 +286,7 @@ class Sandbox:
         return output
 
 
-DANGEROUS = {"write_file", "run_python"}
+DANGEROUS = {"write_file", "edit_file", "run_python"}
 
 
 def make_tools(sandbox) -> dict:
@@ -300,6 +312,10 @@ def make_tools(sandbox) -> dict:
         """Run Python code in this session's isolated sandbox, like a notebook. Variables, functions and imports are KEPT between calls, so you can build on earlier code. The value of the last line is shown automatically (no print needed), and print() output comes back too. There is no internet, so don't try to download anything. The current folder (/work) is the same folder the file tools use: files made with write_file can be imported here, and files saved here show up in list_files. Use this for calculations, data processing or testing code."""
         return sandbox.run(code)
 
+    def edit_file(path: str, old: str, new: str) -> str:
+        """Change part of an existing file. Replaces the exact text in old with new and leaves the rest of the file alone. Read the file first. old must match exactly, including spaces and line breaks, and must appear only once. Prefer this over write_file for changing an existing file."""
+        return edit_text(ws, path, old, new)
+
     return {
         "add_numbers": add_numbers,
         "read_file": read_file,
@@ -310,4 +326,5 @@ def make_tools(sandbox) -> dict:
         "write_file": write_file,
         "append_file": append_file,
         "run_python": run_python,
+        "edit_file":edit_file,
     }

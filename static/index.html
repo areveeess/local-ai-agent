@@ -237,6 +237,11 @@ select.input:disabled { background-color: var(--off); border-color: var(--off); 
   counter-increment: ln; content: counter(ln); display: inline-block; width: 2.4em; margin-right: 1.2em;
   text-indent: 0; text-align: right; color: #6b6b6b; user-select: none;
 }
+/* Edits: old lines fade to grey, new lines are pink; the sign replaces the line number */
+.code .ln.is-old { background: var(--tint); color: var(--ink-2); }
+.code .ln.is-new { background: var(--pink-soft); }
+.code .ln.is-old::before { content: "-"; }
+.code .ln.is-new::before { content: "+"; color: var(--ink); font-weight: 700; }
 .code-wrap.is-clipped::after {
   content: ""; position: absolute; inset: auto 0 0; height: 36px; pointer-events: none;
   background: linear-gradient(rgba(255, 255, 255, 0), #fff);
@@ -1179,6 +1184,10 @@ select.input:disabled { background-color: var(--off); border-color: var(--off); 
       const content = args.content != null ? asText(args.content) : asText(args);
       return { word: 'Write', title: 'The agent wants to write a file', meta: path, code: content, allow: 'Write it', deny: "Don't write" };
     }
+    if (p.name === 'edit_file') {
+      const mark = (sign, text) => asText(text ?? '').split('\n').map((line) => sign + ' ' + line).join('\n');
+      return { word: 'Edit', title: 'The agent wants to edit a file', meta: asText(args.path ?? ''), code: mark('-', args.old) + '\n' + mark('+', args.new), diff: true, allow: 'Edit it', deny: "Don't edit" };
+    }
     return { word: 'Allow', title: 'The agent wants to use ' + String(p.name), meta: null, code: asText(args), allow: 'Allow it', deny: "Don't allow" };
   }
 
@@ -1200,7 +1209,9 @@ select.input:disabled { background-color: var(--off); border-color: var(--off); 
     for (const line of lines) {
       const s = document.createElement('span');
       s.className = 'ln';
-      s.textContent = line.length ? line : ' ';
+      if (d.diff) s.classList.add(line[0] === '+' ? 'is-new' : 'is-old');
+      const shown = d.diff ? line.slice(2) : line;
+      s.textContent = shown.length ? shown : ' ';
       el.approvalCode.appendChild(s);
     }
     el.approvalCode.scrollTop = 0;
