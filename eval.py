@@ -92,3 +92,6 @@ def main():
         correct = sum(r["correct"] for r in rows)
         tools_ok = sum(r["right_tools"] for r in rows)
         print(f"| {label} | {correct}/{len(rows)} | {tools_ok}/{len(rows)} |")
+
+if __name__ == "__main__":
+    main()

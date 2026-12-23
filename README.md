@@ -4,6 +4,8 @@
 
 A tool-using AI agent harness built from scratch in Python. It runs either fully on your own machine with [Ollama](https://ollama.com) or on a hosted model (tested on [Groq](https://groq.com)), switched by configuration alone, and works as a terminal chat or as a **web API with separate sessions**. No agent frameworks are used, only a hand-written agent loop, a plugin-style tool registry, **model-written code executed in isolated Docker containers**, a sandboxed file system, grounded Wikipedia research and human approval for destructive actions.
 
+**Live on AWS:** [ai-harness.duckdns.org](https://ai-harness.duckdns.org). The page is public, but starting a session needs an API key.
+
 ![Terminal session: approving Python code in the sandbox, a variable kept between calls, a grounded Wikipedia answer, and writing it to a file after approval](demo.gif)
 
 *A live session with `qwen/qwen3.8-27b` on Groq. Pauses while the model thinks are shortened.*
@@ -382,20 +384,39 @@ GitHub Actions runs the tests on a clean Linux machine on every push. The first 
 **Then it caught a real one.**
 The first CI run of the sandbox tests failed with `PermissionError`: the container couldn't open files in its own workspace. On Linux, files belong to a user ID, and `--cap-drop ALL` removes root's power to ignore file permissions, so root inside the container was locked out of files owned by the host user. Docker Desktop on Windows doesn't enforce this, so everything passed on my laptop and would have broken on a Linux server. The container now runs with the host user's ID (`--user`), which fixes access and means model-written code no longer runs as root there.
 
+### Deployment
+
+**One small server, with only HTTPS facing the internet.**
+The live version runs on an AWS EC2 `t3.small` (Ubuntu 24.04, Mumbai). App-hosting platforms usually don't let an app start its own containers, which the sandbox needs, so it runs on a virtual machine with Docker.
+
+```mermaid
+flowchart LR
+    B[Browser] -- HTTPS --> C[Caddy]
+    C -- 127.0.0.1:8000 --> F[FastAPI server]
+    F --> D[One Docker sandbox<br/>per session, no network]
+    F --> G[Groq model API]
+```
+
+- **Caddy** gets and renews the HTTPS certificate and forwards requests. The app listens only on `127.0.0.1`, so the API key can't be sent to it over the internet in plain text.
+- **systemd** starts the app at boot and restarts it if it crashes.
+- **The firewall** allows HTTP and HTTPS from anywhere, and SSH only from my own address.
+- **The server has no AWS permissions**, because the app doesn't use any AWS services.
+- **It has its own API key**, separate from the one used in development, and the API docs are turned off.
+
 ## Evaluation
 
 `eval.py` asks each model the same 25 questions through the real agent loop, tools and sandbox: arithmetic, computation, Wikipedia facts, files and multi-step tasks. An answer is correct if it contains the expected text.
 
-| Model | Correct |
-|---|---|
-| `qwen2.5:7b` (local) | 24/25 |
-| `qwen/qwen3.8-27b` (Groq) | 18/18 (7 still to run) |
-| `openai/gpt-oss-20b` (Groq) | 22/22 (3 still to run) |
+| Model | Correct | Used expected tools |
+|---|---|---|
+| `qwen2.5:7b` (local) | 24/25 | 25/25 |
+| `qwen/qwen3.8-27b` (Groq) | 25/25 | 19/25 |
+| `openai/gpt-oss-20b` (Groq) | 25/25 | 17/25 |
 
-*The Groq runs are incomplete because of the free tier's limit of 100 requests per day for each model.*
+*The Groq runs were split over two days, because the free tier allows 100 requests per day for each model.*
 
-- **The accuracy scores are too close to rank the models.** One question is worth 4 points, and scores can move by a question between runs.
-- **They differ in how they use tools.** The local model used the expected tools on every question. The hosted models answered some factual questions from memory. Those answers were correct, but not grounded in a source.
+- **The accuracy scores are too close to rank the models.** One question is worth 4 points, scores can move by a question between runs, and two models got everything right, so harder questions are needed to separate them.
+- **They differ in how they use tools.** The local model used the expected tools on every question. The hosted models answered some questions without the expected tool, mostly facts and sums they already knew. Those answers were correct, but not grounded in a source or a calculation.
 - **The local model's one miss:** asked how old Ada Lovelace was when she died, it found both dates, wrote "Let's calculate her age:" and stopped.
 
 **A broken check looks exactly like a weak model.** In the first run, Mount Everest's height failed for all three models. Two had answered 8,848.86 m, but the check expected 8849. Other correct answers failed because they were written as `8 766` instead of `8766`. Reading every failed reply, not just the scores, is what separated bad checks from real mistakes.
@@ -421,13 +442,11 @@ These are things I've observed and haven't solved yet:
 - **Quotes in the question can break tool calls.** Asking to count the vowels in `"supercalifragilistic"` (with quotes) made the model produce a tool call that couldn't be read, so the reply was empty. The same question without quotes worked. The harness now shows a warning instead of printing nothing.
 - **Approval fatigue.** A permission prompt only helps if the user actually reads it. It's easy to press `y` on a bad write.
 - **Wrong tool choice.** The model sometimes uses `write_file` when `append_file` was the right tool.
-- **The web API is not ready for the internet yet.** It now has an API key, a session limit and idle expiry, but:
-  - approval shows the person what will run, but anyone with the key can approve it
+- **The live server is for one trusted person, not the public.**
   - there's one shared key, not per-user accounts
-  - the key travels in plain text unless the server is behind HTTPS
-  - the `/docs` pages open without a key locally (set `HIDE_DOCS=true` to remove them, as a public server should)
-
-  It only listens on `127.0.0.1` for now.
+  - approval shows the person what will run, but anyone with the key can approve it
+  - there's no limit on failed key attempts or on messages per minute
+  - it's a single small server, so if it goes down, so does the site
 - **An approval exactly at the timeout can be misreported.** If an approval arrives in the same instant the wait times out, the waiter may already have read the denial. The approve endpoint still replies `{"approved": true}`, although the tool didn't run. It can only fail safe, and the message reply's `tool_calls` shows what really happened.
 - **The backend settings can be mixed up.** The three model settings each have their own default, so commenting out only some of them sends a request meant for one backend to another. During testing, the Groq URL and key were active but the model line wasn't, so `qwen2.5:7b` was sent to Groq, which answered `404`. The error came back as a readable reply, and the agent prints its backend at startup, but nothing stops the server from starting with a mismatch.
 - **Expiry is lazy.** An idle session is only removed when someone creates a new session. Until then, its container keeps using memory, and it still answers messages.
@@ -490,6 +509,32 @@ Open `http://127.0.0.1:8000/` for the chat page and paste your key there, or ope
 
 Every endpoint returns `401` without a valid key, and an unknown or expired `session_id` returns `404`.
 
+**Deploy it on a Linux server:** install Docker, uv and Caddy, clone the repository, run `uv sync`, and create `.env` with `HIDE_DOCS=true`. Then create `/etc/systemd/system/agent.service`:
+```ini
+[Unit]
+Description=Local AI Agent
+After=network-online.target docker.service
+Wants=network-online.target
+Requires=docker.service
+
+[Service]
+User=ubuntu
+WorkingDirectory=/home/ubuntu/local-ai-agent
+ExecStart=/home/ubuntu/.local/bin/uv run fastapi run server.py --host 127.0.0.1 --port 8000
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
+```
+Put this in `/etc/caddy/Caddyfile`, using a domain that points to the server:
+```
+your-domain.example {
+    reverse_proxy 127.0.0.1:8000
+}
+```
+Then run `sudo systemctl enable --now agent` and `sudo systemctl reload caddy`. The user running the service must be in the `docker` group.
+
 **Example prompts:**
 ```
 what files do I have?
@@ -536,7 +581,7 @@ Replies are saved to `results.json`, and running it again continues where it sto
 - [x] A separate workspace for each session
 - [x] Tests for the agent loop with a scripted fake model
 - [x] An evaluation harness for comparing models
-- [ ] Finish the hosted models' evaluation runs
+- [ ] Harder evaluation questions
 - [x] Web API: sessions with their own conversation and sandbox, and cleanup of orphaned containers
 - [x] API key on every endpoint, failing closed when no key is set
 - [x] A limit on concurrent sessions, and expiry for idle ones
@@ -550,9 +595,9 @@ Replies are saved to `results.json`, and running it again continues where it sto
 - [x] One message at a time per session (`409` when busy)
 - [x] Harden the sandbox for the internet (process, CPU and privilege limits), and hide the API docs on a public server
 - [x] Run the tests on every push with GitHub Actions
-- [ ] Deploy to a cloud server behind HTTPS
+- [x] Deploy to a cloud server behind HTTPS
 - [ ] Ask the model to cite which tool result each claim came from
 
 ## Built with
 
-Python · [Ollama](https://ollama.com) · [qwen2.5:7b](https://ollama.com/library/qwen2.5) · [OpenAI Python SDK](https://github.com/openai/openai-python) · [Groq](https://groq.com) · [httpx](https://www.python-httpx.org/) · [rich](https://github.com/Textualize/rich) · [Docker](https://www.docker.com/) · [FastAPI](https://fastapi.tiangolo.com/) · [python-dotenv](https://pypi.org/project/python-dotenv/) · [pytest](https://pytest.org) · [GitHub Actions](https://github.com/features/actions) · [GSAP](https://gsap.com/) · [Vanta.js](https://www.vantajs.com/) · [Lenis](https://lenis.darkroom.engineering/) · [uv](https://docs.astral.sh/uv/) · Wikipedia API
+Python · [Ollama](https://ollama.com) · [qwen2.5:7b](https://ollama.com/library/qwen2.5) · [OpenAI Python SDK](https://github.com/openai/openai-python) · [Groq](https://groq.com) · [httpx](https://www.python-httpx.org/) · [rich](https://github.com/Textualize/rich) · [Docker](https://www.docker.com/) · [FastAPI](https://fastapi.tiangolo.com/) · [python-dotenv](https://pypi.org/project/python-dotenv/) · [pytest](https://pytest.org) · [GitHub Actions](https://github.com/features/actions) · [AWS EC2](https://aws.amazon.com/ec2/) · [Caddy](https://caddyserver.com/) · [GSAP](https://gsap.com/) · [Vanta.js](https://www.vantajs.com/) · [Lenis](https://lenis.darkroom.engineering/) · [uv](https://docs.astral.sh/uv/) · Wikipedia API
