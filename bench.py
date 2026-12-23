@@ -3,6 +3,7 @@ from pathlib import Path
 from coder import fix
 from config import WORKSPACE, HERE
 from tools import Sandbox
+import json
 
 TASK = "The tests in this folder are failing. Find the bug and fix it."
 
@@ -63,6 +64,8 @@ def main():
             print(row.get("error", ""))
     fixed = sum(r["fixed"] for r in rows)                                 # how many rows were fixed
     print(f"\nfixed {fixed}/{len(rows)}")
+    with open(HERE / "bench_results.json", "w", encoding="utf-8") as f:
+        json.dump(rows, f, indent=2, ensure_ascii=False)
 
 if __name__ == "__main__":
     main()
