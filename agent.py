@@ -39,18 +39,21 @@ def run_tool(names: str, args: dict, tools: dict, approve) -> str:
         return "something went wrong: " + str(e)
 
 
-def agent_turn(message: list, user_text: str, tools: dict, approve, on_tool, model: str | None = None) -> str:
+def agent_turn(message: list, user_text: str, tools: dict, approve, on_tool, model: str | None = None,
+               unfinished=None, max_rounds: int | None = None) -> str:
     """Run the model and tools for ONE user message. Returns the final reply text."""
     model = model or MODEL
     message.append({"role": "user", "content": user_text})
 
+    max_rounds = max_rounds or MAX_ROUNDS
     rounds = 0
+    reminders = 0
     seen = set()
     repaired = False
     schemas = [function_to_schema(f) for f in tools.values()]
     while True:
         rounds = rounds + 1
-        if rounds > MAX_ROUNDS:
+        if rounds > max_rounds:
             return "(stopped: too many rounds)"
 
         try:
@@ -105,12 +108,19 @@ def agent_turn(message: list, user_text: str, tools: dict, approve, on_tool, mod
         else:
             content = msg.content or ""
             message.append({"role": "assistant", "content": content})
+            reason = unfinished() if unfinished else None
+            if reason and reminders < 3:
+                reminders = reminders + 1
+                message.append({"role": "user", "content": reason})
+                on_tool("reminder", {}, reason)
+                continue
             if not content.strip():
                 return "(the model returned an empty reply, try rephrasing)"
             return content
 
 
 def main():
+    from coder import fix          # imported here because coder.py imports this file
     sandbox = Sandbox(workspace=WORKSPACE / "cli")
     tools = make_tools(sandbox)
     message = [{"role": "system", "content": SYSTEM_PROMPT}]
@@ -157,7 +167,10 @@ def main():
 
             status.start()
             try:
-                reply = agent_turn(message, a, tools, terminal_approve, terminal_log)
+                if a.startswith("/fix "):
+                    reply = fix(a[5:], sandbox, terminal_approve, terminal_log)
+                else:
+                    reply = agent_turn(message, a, tools, terminal_approve, terminal_log)
             finally:
                 status.stop()
             console.print(Markdown(reply))

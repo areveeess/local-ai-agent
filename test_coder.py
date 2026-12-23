@@ -1,0 +1,56 @@
+import agent
+from coder import fix
+from test_agent import FakeClient, tool_call, answer
+from tools import write_text
+
+
+class FakeSandbox:
+    """Has a real folder but no Docker: the tests "pass" once cart.py contains the fix."""
+    def __init__(self, workspace):
+        self.workspace = workspace
+        self.tests_passed = None
+
+    def run_tests(self):
+        self.tests_passed = "fixed" in (self.workspace / "cart.py").read_text()
+        return "1 passed" if self.tests_passed else "1 failed"
+
+
+def run_fix(tmp_path, monkeypatch, replies, approve=lambda n, a: True):
+    write_text(tmp_path, "cart.py", "broken")
+    fake = FakeClient(replies)
+    monkeypatch.setattr(agent, "client", fake)
+    log = []
+    reply = fix("fix it", FakeSandbox(tmp_path), approve, lambda name, args, result: log.append(name))
+    return reply, log, fake
+
+
+EDIT = {"path": "cart.py", "old": "broken", "new": "fixed"}
+
+
+def test_stopping_early_gets_a_reminder(tmp_path, monkeypatch):
+    reply, log, _ = run_fix(tmp_path, monkeypatch, [
+        tool_call("run_tests", {}),
+        answer("Let's take a look at cart.py."),          # stops while the tests fail
+        tool_call("edit_file", EDIT),
+        answer("Fixed it!"),                              # claims success without checking
+        tool_call("run_tests", {}),
+        answer("The total was wrong."),
+    ])
+    assert reply == "The total was wrong."
+    assert log == ["run_tests", "reminder", "edit_file", "reminder", "run_tests"]
+
+
+def test_refusing_an_edit_ends_the_work(tmp_path, monkeypatch):
+    reply, log, _ = run_fix(tmp_path, monkeypatch, [
+        tool_call("run_tests", {}),
+        tool_call("edit_file", EDIT),
+        answer("You declined the edit."),
+    ], approve=lambda name, args: name != "edit_file")
+    assert reply == "You declined the edit."
+    assert "reminder" not in log
+
+
+def test_gives_up_after_three_reminders(tmp_path, monkeypatch):
+    reply, log, fake = run_fix(tmp_path, monkeypatch, [answer("Let's see...")] * 4)
+    assert log == ["reminder"] * 3
+    assert fake.calls == 4

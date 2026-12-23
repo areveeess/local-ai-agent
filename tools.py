@@ -209,6 +209,7 @@ class Sandbox:
         self.workspace = workspace or (WORKSPACE / owner / session_id)
         self.repl = None
         self.output = None
+        self.tests_passed = None      # True, False, or None if the tests need running
 
     def start(self):
         self.workspace.mkdir(parents=True, exist_ok=True)
@@ -319,6 +320,7 @@ class Sandbox:
              "python", "-m", "pytest", "-q", "--tb=short", "-p", "no:cacheprovider"],
             capture_output=True, text=True, encoding="utf-8", errors="replace",
         )
+        self.tests_passed = result.returncode == 0
         if result.returncode in (124, 137):
             return f"Stopped: the tests ran for more than {TESTS_TIMEOUT} seconds or used too much memory. Look for an endless loop in the code or the tests, fix it, then run them again."
         output = result.stdout + result.stderr
