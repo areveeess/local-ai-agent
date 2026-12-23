@@ -1,7 +1,7 @@
 from fastapi import FastAPI, HTTPException, Depends, APIRouter
 from fastapi.security import APIKeyHeader
 from tools import get_current_time, add_numbers, Sandbox, make_tools
-from config import API_KEY, SYSTEM_PROMPT, MAX_SESSIONS,SESSION_IDLE_TIMEOUT, HIDE_DOCS, APPROVAL_TIMEOUT, HERE, WORKSPACE
+from config import API_KEY, SYSTEM_PROMPT, MAX_SESSIONS,SESSION_IDLE_TIMEOUT, HIDE_DOCS, APPROVAL_TIMEOUT, HERE, WORKSPACE, MODELS
 from pydantic import BaseModel
 import uuid
 import subprocess
@@ -21,6 +21,10 @@ class AddRequest(BaseModel):
 
 class MessageRequest(BaseModel):
     text: str
+
+
+class SessionRequest(BaseModel):
+    model: str | None = None      # None means the default model
 
 
 class ApproveRequest(BaseModel):
@@ -89,8 +93,16 @@ def add(req: AddRequest):
     return {"result": add_numbers(req.num1, req.num2)}
 
 
+@router.get("/models")
+def list_models():
+    return {"models": MODELS, "default": MODELS[0]}
+
+
 @router.post("/sessions")
-def create_sessions():
+def create_sessions(req: SessionRequest | None = None):
+    model = (req.model if req else None) or MODELS[0]
+    if model not in MODELS:
+        raise HTTPException(status_code=400, detail="Unknown model. GET /models lists the ones this server allows.")
     with SESSIONS_LOCK:
         expire_idle_sessions()
         if len(SESSIONS)>=MAX_SESSIONS:
@@ -104,12 +116,13 @@ def create_sessions():
             "message": [{"role": "system", "content": SYSTEM_PROMPT}],
             "sandbox": sandbox,
             "tools": tools,
+            "model": model,
             "last_used": time.monotonic(),
             "lock": threading.Lock(),
             "pending": None,
         }
 
-        return {"session_id": session_id}
+        return {"session_id": session_id, "model": model}
 
 
 @router.delete("/sessions/{session_id}")
@@ -151,7 +164,7 @@ def send_message(session_id: str, req: MessageRequest):
     if not session["lock"].acquire(blocking=False):
         raise HTTPException(status_code=409, detail="This session is still answering a previous message. Wait for it to finish, then try again.")
     try:
-        reply = agent_turn(session["message"], req.text, session["tools"], web_approve, web_log)                   
+        reply = agent_turn(session["message"], req.text, session["tools"], web_approve, web_log, model=session["model"])                   
         session["last_used"] = time.monotonic()   
     finally:
         session["lock"].release()

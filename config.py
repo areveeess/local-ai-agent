@@ -5,6 +5,7 @@ from dotenv import load_dotenv
 load_dotenv()
 
 MODEL = os.environ.get("LLM_MODEL","qwen2.5:7b")
+MODELS = list(dict.fromkeys([MODEL] + [m.strip() for m in os.environ.get("LLM_MODELS", "").split(",") if m.strip()]))
 HIDE_DOCS = os.environ.get("HIDE_DOCS", "false").lower() == "true"
 MAX_ROUNDS = 10
 HERE = Path(__file__).parent
@@ -19,6 +20,8 @@ API_KEY = os.environ.get("AGENT_API_KEY")
 MAX_SESSIONS = 3
 SESSION_IDLE_TIMEOUT = 600
 LLM_BASE_URL = os.environ.get("LLM_BASE_URL","http://localhost:11434/v1")
+if "LLM_BASE_URL" in os.environ and "LLM_MODEL" not in os.environ:
+    raise RuntimeError("LLM_BASE_URL is set but LLM_MODEL isn't. Set both in .env, or remove both to use local Ollama.")
 LLM_API_KEY = os.environ.get("LLM_API_KEY","ollama")
 SANDBOX_PIDS = "64"
 LLM_TIMEOUT = float(os.environ.get("LLM_TIMEOUT","60"))

@@ -124,6 +124,8 @@ svg { flex: none; }
 
 .keyform { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; width: 100%; }
 .keyfield { display: flex; align-items: center; gap: 8px; flex: 1 1 260px; min-width: 0; }
+.modelfield { flex: 0 1 auto; }
+select.input { cursor: pointer; color: var(--ink); color-scheme: dark; }
 .keyfield label { font-size: .875rem; color: var(--ink-2); white-space: nowrap; }
 .input {
   flex: 1; min-width: 0; height: 44px; padding: 0 12px;
@@ -385,6 +387,7 @@ svg { flex: none; }
   .keyfield { flex-basis: 100%; }
   .keyfield label { font-size: .8125rem; }
   .keyform .btn { flex: 1 1 0; }
+  .modelfield { flex: 1 1 100%; }
   .log-inner { padding: 14px; }
   .empty h2 { font-size: 1.25rem; }
   .approval-body { padding: 14px; }
@@ -439,6 +442,10 @@ svg { flex: none; }
         <label for="key">API key</label>
         <input class="input" id="key" name="key" type="password" placeholder="Paste your API key" spellcheck="false" autocapitalize="off" autocomplete="off" aria-describedby="key-help">
         <span class="sr-only" id="key-help">The AGENT_API_KEY value from the server's .env file. It is kept only in this browser tab.</span>
+      </div>
+      <div class="keyfield modelfield" id="model-field" hidden>
+        <label for="model">Model</label>
+        <select class="input" id="model" name="model"></select>
       </div>
       <button class="btn btn-primary" id="new-session" type="submit">New session</button>
       <button class="btn btn-ghost" id="end-session" type="button" hidden>End session</button>
@@ -530,7 +537,7 @@ svg { flex: none; }
   // ---------- Elements ----------
   const $ = (id) => document.getElementById(id);
   const el = {
-    keyform: $('keyform'), key: $('key'), newSession: $('new-session'), endSession: $('end-session'),
+    keyform: $('keyform'), key: $('key'), modelField: $('model-field'), model: $('model'), newSession: $('new-session'), endSession: $('end-session'),
     status: $('status'), statusText: $('status-text'),
     notice: $('notice'), noticeIcon: $('notice-icon'), noticeText: $('notice-text'), noticeActions: $('notice-actions'), noticeClose: $('notice-close'),
     log: $('log'), logInner: $('log-inner'), empty: $('empty'),
@@ -555,6 +562,7 @@ svg { flex: none; }
   const state = {
     key: store.get('agent.key') || '',
     session: store.get('agent.session') || null,
+    model: store.get('agent.model') || null,   // the model the current session uses
     busy: false,
     polling: false,
     pollTimer: null,
@@ -630,6 +638,29 @@ svg { flex: none; }
   function hideNotice() { el.notice.hidden = true; }
   const fail = (err, context) => showNotice(explain(err, context));
 
+  // ---------- Models ----------
+  const shortModel = (name) => name.split('/').pop();
+  async function loadModels() {
+    if (!state.key) return;
+    let data;
+    try { data = await api('GET', '/models'); } catch { return; }      // a wrong key is reported when a session starts
+    const chosen = el.model.value || state.model || data.default;
+    el.model.replaceChildren(...data.models.map((name) => {
+      const o = document.createElement('option');
+      o.value = name; o.textContent = shortModel(name);
+      return o;
+    }));
+    el.model.value = data.models.includes(chosen) ? chosen : data.default;
+    el.modelField.hidden = data.models.length < 2;
+  }
+  function modelChanged() {
+    if (!state.session || el.model.value === state.model) return hideNotice();
+    showNotice({
+      text: 'This chat stays on ' + shortModel(state.model || 'its current model') + '. Start a new session to use ' + shortModel(el.model.value) + '. That ends this chat and deletes its files.',
+      tone: 'info', action: { label: 'New session', run: newSession },
+    });
+  }
+
   // ---------- Status and controls ----------
   function setStatus(kind, text) {
     el.status.dataset.state = kind;
@@ -639,7 +670,7 @@ svg { flex: none; }
     if (!state.session) return setStatus('idle', 'No session');
     if (state.pendingSig) return setStatus('approval', 'Waiting for you');
     if (state.busy) return setStatus('busy', 'Working');
-    setStatus('ready', 'Session ' + state.session);
+    setStatus('ready', 'Session ' + state.session + (state.model ? ' on ' + shortModel(state.model) : ''));
   }
   function refreshControls() {
     const live = Boolean(state.session);
@@ -648,14 +679,17 @@ svg { flex: none; }
     el.message.placeholder = live ? (state.busy ? 'The agent is working on your last message' : 'Message the agent') : 'Start a session to send a message';
     el.send.disabled = !live || state.busy;
     el.newSession.disabled = state.busy;
+    el.model.disabled = state.busy;
     el.endSession.disabled = state.busy;
     autosize();
     refreshStatus();
   }
 
-  function setSession(id) {
+  function setSession(id, model = null) {
     state.session = id;
+    state.model = id ? model : null;
     store.set('agent.session', id);
+    store.set('agent.model', state.model);
     refreshControls();
   }
 
@@ -1210,10 +1244,10 @@ svg { flex: none; }
     try {
       if (old) { try { await api('DELETE', '/sessions/' + encodeURIComponent(old)); } catch { /* already gone */ } }
       setSession(null);
-      const data = await api('POST', '/sessions');
-      setSession(data.session_id);
+      const data = await api('POST', '/sessions', { model: el.model.value || null });
+      setSession(data.session_id, data.model);
       clearLog();
-      addEvent('Session ' + data.session_id + ' started. Its sandbox is ready.', null, 'check', true);
+      addEvent('Session ' + data.session_id + ' started on ' + shortModel(data.model) + '. Its sandbox is ready.', null, 'check', true);
       el.message.focus();
     } catch (err) {
       fail(err, 'session');
@@ -1286,10 +1320,14 @@ svg { flex: none; }
   el.approvalCode.addEventListener('scroll', updateCodeCue, { passive: true });
   window.addEventListener('resize', updateCodeCue);
   el.key.value = state.key;
+  let modelTimer = null;
   el.key.addEventListener('input', () => {
     state.key = el.key.value.trim();
     store.set('agent.key', state.key || null);
+    clearTimeout(modelTimer);
+    modelTimer = setTimeout(loadModels, 400);
   });
+  el.model.addEventListener('change', modelChanged);
   el.keyform.addEventListener('submit', (e) => { e.preventDefault(); newSession(); });
   el.endSession.addEventListener('click', endSession);
   el.noticeClose.addEventListener('click', hideNotice);
@@ -1398,6 +1436,7 @@ svg { flex: none; }
     enter();
     startEffects();
     startLenis();
+    loadModels();
     resume().finally(refreshControls);
   };
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot);

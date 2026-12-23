@@ -25,3 +25,4 @@ skills-lock.json
 
 .vscode/
 .pytest_cache/
+results_before.json

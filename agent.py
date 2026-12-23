@@ -36,8 +36,9 @@ def run_tool(names: str, args: dict, tools: dict, approve) -> str:
         return "something went wrong: " + str(e)
 
 
-def agent_turn(message: list, user_text: str, tools: dict, approve, on_tool) -> str:
+def agent_turn(message: list, user_text: str, tools: dict, approve, on_tool, model: str | None = None) -> str:
     """Run the model and tools for ONE user message. Returns the final reply text."""
+    model = model or MODEL
     message.append({"role": "user", "content": user_text})
 
     rounds = 0
@@ -51,7 +52,7 @@ def agent_turn(message: list, user_text: str, tools: dict, approve, on_tool) -> 
 
         try:
             response = client.chat.completions.create(
-                model=MODEL, messages=message, tools=schemas, temperature=0
+                model=model, messages=message, tools=schemas, temperature=0
             )
         except BadRequestError as e:
             if any(p in str(e).lower() for p in REPAIRABLE) and not repaired:
@@ -66,9 +67,9 @@ def agent_turn(message: list, user_text: str, tools: dict, approve, on_tool) -> 
                     ),
                 })
                 continue
-            return f"the model service ({MODEL}) returned an error: {e}"
+            return f"the model service ({model}) returned an error: {e}"
         except APIError as e:
-            return f"the model service ({MODEL}) returned an error: {e}"
+            return f"the model service ({model}) returned an error: {e}"
         msg = response.choices[0].message
 
         if msg.tool_calls:
