@@ -6,7 +6,8 @@ from config import (
     SANDBOX_TIMEOUT,
     SANDBOX_IMAGE,
     HERE,
-    SANDBOX_PIDS
+    SANDBOX_PIDS,
+    TESTS_TIMEOUT
 )
 from pathlib import Path
 from datetime import datetime
@@ -219,6 +220,8 @@ class Sandbox:
                 "docker",
                 "run",
                 "-d",
+                "--pull",
+                "never",
                 "--name",
                 self.name,
                 "--network",
@@ -309,8 +312,20 @@ class Sandbox:
 
         return output
 
+    def run_tests(self) -> str:
+        result = subprocess.run(
+            ["docker", "exec", "-e", "PYTHONDONTWRITEBYTECODE=1", self.name,
+             "timeout", "-k", "5", str(TESTS_TIMEOUT),
+             "python", "-m", "pytest", "-q", "--tb=short", "-p", "no:cacheprovider"],
+            capture_output=True, text=True, encoding="utf-8", errors="replace",
+        )
+        if result.returncode in (124, 137):
+            return f"Stopped: the tests ran for more than {TESTS_TIMEOUT} seconds or used too much memory. Look for an endless loop in the code or the tests, fix it, then run them again."
+        output = result.stdout + result.stderr
+        return output[-4000:]
 
-DANGEROUS = {"write_file", "edit_file", "run_python"}
+
+DANGEROUS = {"write_file", "edit_file", "run_python", "run_tests"}
 
 
 def make_tools(sandbox) -> dict:
@@ -344,6 +359,10 @@ def make_tools(sandbox) -> dict:
         """Find text in all the workspace files. Returns each match as file:line: text. Use this to find where something is defined or used, instead of opening files one by one. Ignores upper and lower case."""
         return untrusted(search_text(ws, query))
 
+    def run_tests() -> str:
+        """Run all the pytest tests in the workspace and return the results. Use this after changing code, to check that it works."""
+        return untrusted(sandbox.run_tests())
+
     return {
         "add_numbers": add_numbers,
         "read_file": read_file,
@@ -356,4 +375,5 @@ def make_tools(sandbox) -> dict:
         "run_python": run_python,
         "edit_file":edit_file,
         "search_code":search_code,
+        "run_tests":run_tests,
     }

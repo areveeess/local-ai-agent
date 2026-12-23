@@ -1184,6 +1184,9 @@ select.input:disabled { background-color: var(--off); border-color: var(--off); 
       const content = args.content != null ? asText(args.content) : asText(args);
       return { word: 'Write', title: 'The agent wants to write a file', meta: path, code: content, allow: 'Write it', deny: "Don't write" };
     }
+    if (p.name === 'run_tests') {
+      return { word: 'Test', title: 'The agent wants to run the tests', meta: null, code: 'pytest  # runs every test file in this session\'s workspace', allow: 'Run tests', deny: "Don't run" };
+    }
     if (p.name === 'edit_file') {
       const mark = (sign, text) => asText(text ?? '').split('\n').map((line) => sign + ' ' + line).join('\n');
       return { word: 'Edit', title: 'The agent wants to edit a file', meta: asText(args.path ?? ''), code: mark('-', args.old) + '\n' + mark('+', args.new), diff: true, allow: 'Edit it', deny: "Don't edit" };
