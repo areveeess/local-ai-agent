@@ -11,6 +11,13 @@ from rich.panel import Panel
 
 
 console = Console()
+DENIED = (
+    "The user chose not to allow this, so it was not run. Don't retry it. "
+    "Tell the user you didn't run it because they declined, "
+    "then ask what they'd like to do instead."
+)
+
+CHANGES_FILES = {"write_file", "append_file", "edit_file", "run_python"}
 REPAIRABLE = ("tool call validation failed", "failed to parse tool call arguments")
 
 
@@ -25,11 +32,7 @@ def run_tool(names: str, args: dict, tools: dict, approve) -> str:
             return "unknown tool"
 
         if names in DANGEROUS and not approve(names, args):
-            return (
-                "The user chose not to allow this, so it was not run. Don't retry it. "
-                "Tell the user you didn't run it because they declined, "
-                "then ask what they'd like to do instead."
-            )
+            return DENIED
 
         return str(func(**args))
     except Exception as e:
@@ -94,6 +97,8 @@ def agent_turn(message: list, user_text: str, tools: dict, approve, on_tool, mod
                 else:
                     seen.add(key)
                     result = run_tool(names, args, tools, approve)
+                    if names in CHANGES_FILES and result != DENIED:
+                        seen = {key}
 
                 message.append({"role": "tool", "content": result, "tool_call_id": x.id})
                 on_tool(names, args, result)
@@ -120,6 +125,12 @@ def main():
                     title="run_python wants to run this code",
                 )
             )
+        elif name == "edit_file":
+            diff = "\n".join(
+                ["- " + line for line in args.get("old", "").split("\n")]
+                + ["+ " + line for line in args.get("new", "").split("\n")]
+            )
+            console.print(Panel(Syntax(diff, "diff"), title=f"edit_file wants to change {escape(str(args.get('path')))}"))
         else:
             console.print(f"[bold yellow]tool: {escape(name)} : {escape(str(args))}[/]")
         answer = console.input("[bold yellow]allow? (y/n): [/]")

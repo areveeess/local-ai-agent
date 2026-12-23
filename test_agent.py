@@ -161,3 +161,31 @@ def test_repairs_malformed_json_call(monkeypatch):
 
     assert reply == "fixed"
     assert fake.calls == 2
+
+def test_call_can_repeat_only_after_a_change(monkeypatch):
+    ran = []
+
+    def run_tests() -> str:
+        """runs the tests"""
+        ran.append("tests")
+        return "1 passed"
+
+    def edit_file(path: str) -> str:
+        """edits a file"""
+        ran.append("edit")
+        return "edited"
+
+    fake = FakeClient([
+        tool_call("run_tests", {}, call_id="call_1"),
+        tool_call("run_tests", {}, call_id="call_2"),            # nothing changed: blocked
+        tool_call("edit_file", {"path": "a.py"}, call_id="call_3"),
+        tool_call("run_tests", {}, call_id="call_4"),            # the file changed: allowed
+        answer("fixed"),
+    ])
+    monkeypatch.setattr(agent, "client", fake)
+    messages = [{"role": "system", "content": "test"}]
+
+    agent_turn(messages, "fix it", {"run_tests": run_tests, "edit_file": edit_file},
+               approve=lambda n, a: True, on_tool=lambda *x: None)
+
+    assert ran == ["tests", "edit", "tests"]
