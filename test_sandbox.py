@@ -45,3 +45,8 @@ def test_timeout_restarts_and_keeps_files(sandbox, monkeypatch):
 
     assert sandbox.run("2 + 2").strip() == "4"
     assert "still here" in sandbox.run("open('keep.txt').read()")
+
+def test_can_import_workspace_files(sandbox):
+    sandbox.run("import hello")          # fails: the file doesn't exist yet
+    write_text(sandbox.workspace, "hello.py", "def greet(name):\n    return 'Hello, ' + name\n")
+    assert "Hello, Ada" in sandbox.run("import hello\nhello.greet('Ada')")

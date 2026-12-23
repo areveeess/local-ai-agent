@@ -1,3 +1,5 @@
+import importlib
+import os
 import ast
 import io
 import traceback
@@ -29,11 +31,13 @@ def run_code(code: str, namespace: dict) -> dict:
 
     return {"output": buffer.getvalue(), "error": error}
 
+sys.path[0] = os.getcwd() 
 namespace = {}
 
 for line in sys.stdin:
     try:
         requests = json.loads(line)
+        importlib.invalidate_caches()
         reply = run_code(requests["code"], namespace)
     except Exception as e:
         print(json.dumps({"output":"", "error":f"invalid request: {e}"}), flush=True)

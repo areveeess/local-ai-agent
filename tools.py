@@ -19,6 +19,7 @@ import threading
 import queue
 import shutil
 import os
+import re
 
 
 # helper, not a tool: keeps all file access inside the workspace
@@ -35,6 +36,12 @@ def _read_lines(proc, q):
     for line in proc.stdout:
         q.put(line)
     q.put("")
+
+# helper: marks text the user didn't write, so the model can tell it apart from instructions
+def untrusted(text: str) -> str:
+    text = re.sub(r"</?untrusted>", "[removed]", text, flags=re.IGNORECASE)
+    return f"<untrusted>\n{text}\n</untrusted>"
+
 
 def get_wiki_page(title: str, focus: str = "") -> str:
     """reads the Wikipedia page, using a title from search_wiki, focus is optional: a specific name or keyword to jump to in a long page (e.g. a character's name). Avoid common words."""
@@ -70,11 +77,11 @@ def get_wiki_page(title: str, focus: str = "") -> str:
     if idx == -1 and focus:
         idx = result.lower().find(focus.lower())
     if idx != -1:
-        return result[max(0, idx - 500) : idx + 3500]
+        return untrusted(result[max(0, idx - 500) : idx + 3500])
     else:
         if (focus):
-            return f"'{focus}' was not found on this page. Here is the start of the page instead:\n" + result[:4000]
-        return result[:4000]
+            return f"'{focus}' was not found on this page. Here is the start of the page instead:\n" + untrusted(result[:4000])
+        return untrusted(result[:4000])
 
 def search_wiki(topic: str) -> str:
     """use this first to search for pages about peoples, places, or things on wikipedia and find titles. use short keywords, not questions. If the topic is an exact page title, the page content comes back directly. Otherwise, you get a list of titles and must call get_wiki_page before answering."""
@@ -148,6 +155,10 @@ def write_text(workspace: Path, path: str, content: str) -> str:
 def append_text(workspace: Path, path: str, content: str) -> str:
     p = safe_path(workspace, path)
     p.parent.mkdir(parents=True, exist_ok=True)
+    if p.exists():
+        existing = p.read_text(encoding="utf-8")
+        if existing and not existing.endswith("\n"):
+            content = "\n" + content          # start on a new line instead of joining the last one
     with open(p, "a", encoding="utf-8") as f:
         f.write(content)
     return f"appended {len(content)} characters to {path}"
@@ -271,7 +282,7 @@ def make_tools(sandbox) -> dict:
 
     def read_file(path: str) -> str:
         """reads a text file using its name from the workspace folder where path is relative to workspace and returns its content. use this when the user asks about a file"""
-        return read_text(ws, path)
+        return untrusted(read_text(ws, path))
 
     def list_files(path: str = "") -> str:
         """lists all the file available in the workspace from an optional folder inside the workspace, which defaults to the workspace itself."""
