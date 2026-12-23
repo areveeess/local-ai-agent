@@ -28,4 +28,4 @@ dev = [
 ]
 
 [tool.pytest.ini_options]
-addopts = "--ignore=workspace"
+addopts = "--ignore=workspace --ignore=bench"
