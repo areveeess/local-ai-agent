@@ -24,7 +24,7 @@ def fix(task: str, sandbox, approve, on_tool, model: str | None = None) -> str:
         nonlocal refused
         if result == DENIED:
             refused = True
-        elif name in CHANGES_FILES:
+        elif name in CHANGES_FILES and result.startswith(("edited", "wrote")):
             sandbox.tests_passed = None          # the code changed, so the last test run is out of date
         on_tool(name, args, result)
 
@@ -33,6 +33,10 @@ def fix(task: str, sandbox, approve, on_tool, model: str | None = None) -> str:
             return None
         if sandbox.tests_passed is None:
             return "You haven't run the tests since the last change. Call run_tests now."
-        return "The tests are still failing, so you're not finished. Call the next tool now: read_file to see the code, or edit_file to fix it."
+        return (
+            "The tests are still failing. Nothing you write in a reply changes a file: "
+            "the code only changes when you call edit_file. "
+            "If you know the fix, call edit_file now, with old copied exactly from the latest read_file result."
+        )
 
     return agent_turn(messages, task, tools, approve, log, model=model, unfinished=unfinished, max_rounds=20)

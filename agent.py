@@ -112,7 +112,8 @@ def agent_turn(message: list, user_text: str, tools: dict, approve, on_tool, mod
             if reason and reminders < 3:
                 reminders = reminders + 1
                 message.append({"role": "user", "content": reason})
-                on_tool("reminder", {}, reason)
+                on_tool("reminder", {"said":content}, reason)
+                seen = set()
                 continue
             if not content.strip():
                 return "(the model returned an empty reply, try rephrasing)"

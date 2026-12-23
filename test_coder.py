@@ -54,3 +54,18 @@ def test_gives_up_after_three_reminders(tmp_path, monkeypatch):
     reply, log, fake = run_fix(tmp_path, monkeypatch, [answer("Let's see...")] * 4)
     assert log == ["reminder"] * 3
     assert fake.calls == 4
+
+def test_failed_edit_does_not_count_as_a_change(tmp_path, monkeypatch):
+    write_text(tmp_path, "cart.py", "broken")
+    monkeypatch.setattr(agent, "client", FakeClient([
+        tool_call("run_tests", {}),
+        tool_call("edit_file", {"path": "cart.py", "old": "not in the file", "new": "x"}),
+        answer("Done."),
+        tool_call("edit_file", EDIT),
+        tool_call("run_tests", {}),
+        answer("Fixed."),
+    ]))
+    results = []
+    fix("fix it", FakeSandbox(tmp_path), lambda n, a: True, lambda n, a, r: results.append((n, r)))
+    reminders = [r for n, r in results if n == "reminder"]
+    assert len(reminders) == 1 and "still failing" in reminders[0]

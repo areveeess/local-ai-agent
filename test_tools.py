@@ -109,3 +109,9 @@ def test_search_finds_file_and_line(tmp_path):
     tools.write_text(tmp_path, "src/app.py", "debug = True\nPORT = 8080\n")
     tools.write_text(tmp_path, "notes.txt", "nothing here\n")
     assert tools.search_text(tmp_path, "port") == "src/app.py:2: PORT = 8080"
+
+def test_edit_that_breaks_python_is_refused(tmp_path):
+    tools.write_text(tmp_path, "a.py", "parts = text\n")
+    with pytest.raises(ValueError):
+        tools.edit_text(tmp_path, "a.py", "text", "text.split('\n')")
+    assert tools.read_text(tmp_path, "a.py") == "parts = text\n"

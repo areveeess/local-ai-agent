@@ -152,6 +152,14 @@ def write_text(workspace: Path, path: str, content: str) -> str:
         f.write(content)
     return f"wrote {len(content)} characters to {path}"
 
+def syntax_error(code: str) -> str:
+    """Return what is wrong with the code, or "" if it is valid Python."""
+    try:
+        ast.parse(code)
+    except SyntaxError as e:
+        return f"{e.msg} on line {e.lineno}"
+    return ""
+
 def edit_text(workspace: Path, path: str, old: str, new: str) -> str:
     if not old:
         raise ValueError("old can't be empty. Send the exact text you want to replace.")
@@ -161,7 +169,12 @@ def edit_text(workspace: Path, path: str, old: str, new: str) -> str:
         raise ValueError(f"That text was not found in {path}. Call read_file to see the current contents, then copy the text exactly, including spaces and line breaks.")
     if count > 1:
         raise ValueError(f"That text appears {count} times in {path}, so it's unclear which one to change. Send it again with more surrounding lines, so that only one place matches.")
-    write_text(workspace, path, text.replace(old, new))
+    updated = text.replace(old, new)                                  # the text with old replaced by new
+    if path.endswith(".py") and not syntax_error(text):
+        problem = syntax_error(updated)                # check the new version
+        if problem:
+            raise ValueError(f"Not saved, because this edit would break {path}: {problem}. To put a line break inside a Python string, write it as backslash n, not as a real new line.")
+    write_text(workspace, path, updated)
     return f"edited {path}"
 
 def search_text(workspace: Path, query: str) -> str:
