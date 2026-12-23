@@ -90,4 +90,22 @@ def test_sessions_cannot_see_each_others_files(tmp_path):
     with pytest.raises(FileNotFoundError):
         tools_b["read_file"]("secret.txt")
     with pytest.raises(ValueError):
-        tools_b["read_file"]("../a/secret.txt")       # can't climb into A's folder either
+        tools_b["read_file"]("../a/secret.txt")
+
+def test_edit_changes_only_the_matching_text(tmp_path):
+    tools.write_text(tmp_path, "a.py", "x = 1\ny = 5\n")
+    tools.edit_text(tmp_path, "a.py", "x = 1", "x = 2")
+    assert tools.read_text(tmp_path, "a.py") == "x = 2\ny = 5\n"
+
+
+def test_edit_refuses_text_that_appears_twice(tmp_path):
+    tools.write_text(tmp_path, "a.py", "x = 1\ny = 1\n")
+    with pytest.raises(ValueError):
+        tools.edit_text(tmp_path, "a.py", "1", "2")
+    assert tools.read_text(tmp_path, "a.py") == "x = 1\ny = 1\n"
+
+
+def test_search_finds_file_and_line(tmp_path):
+    tools.write_text(tmp_path, "src/app.py", "debug = True\nPORT = 8080\n")
+    tools.write_text(tmp_path, "notes.txt", "nothing here\n")
+    assert tools.search_text(tmp_path, "port") == "src/app.py:2: PORT = 8080"

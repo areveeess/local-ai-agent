@@ -163,6 +163,30 @@ def edit_text(workspace: Path, path: str, old: str, new: str) -> str:
     write_text(workspace, path, text.replace(old, new))
     return f"edited {path}"
 
+def search_text(workspace: Path, query: str) -> str:
+    if not query:
+        raise ValueError("query can't be empty. Send the text you want to find.")
+    base = workspace.resolve()
+    matches = []
+    for file in sorted(base.rglob("*")):
+        if not file.is_file() or "__pycache__" in file.parts:
+            continue
+        if not file.resolve().is_relative_to(base):
+            continue
+        try:
+            text = file.read_text(encoding="utf-8")
+        except UnicodeDecodeError:
+            continue
+        name = file.relative_to(base).as_posix()
+        for number, line in enumerate(text.splitlines(), start=1):    
+            if query.lower() in line.lower():                         
+                matches.append(f"{name}:{number}: {line.strip()[:200]}") 
+            if len(matches) == 50:
+                return "\n".join(matches) + "\n(stopped at 50 matches, use a more specific query)"
+    if not matches:
+        return f"No match for '{query}'. Try a shorter or different word, or call list_files to see what's there."
+    return "\n".join(matches)
+
 
 def append_text(workspace: Path, path: str, content: str) -> str:
     p = safe_path(workspace, path)
@@ -316,6 +340,10 @@ def make_tools(sandbox) -> dict:
         """Change part of an existing file. Replaces the exact text in old with new and leaves the rest of the file alone. Read the file first. old must match exactly, including spaces and line breaks, and must appear only once. Prefer this over write_file for changing an existing file."""
         return edit_text(ws, path, old, new)
 
+    def search_code(query: str) -> str:
+        """Find text in all the workspace files. Returns each match as file:line: text. Use this to find where something is defined or used, instead of opening files one by one. Ignores upper and lower case."""
+        return untrusted(search_text(ws, query))
+
     return {
         "add_numbers": add_numbers,
         "read_file": read_file,
@@ -327,4 +355,5 @@ def make_tools(sandbox) -> dict:
         "append_file": append_file,
         "run_python": run_python,
         "edit_file":edit_file,
+        "search_code":search_code,
     }
