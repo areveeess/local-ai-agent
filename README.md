@@ -1,10 +1,14 @@
-# Local AI Agent
+![Sayso: the AI agent that asks before it acts](banner.png)
 
-[![tests](https://github.com/areveeess/local-ai-agent/actions/workflows/tests.yml/badge.svg)](https://github.com/areveeess/local-ai-agent/actions/workflows/tests.yml)
+# Sayso
 
-A tool-using AI agent harness built from scratch in Python. It runs either fully on your own machine with [Ollama](https://ollama.com) or on a hosted model (tested on [Groq](https://groq.com)), switched by configuration alone, and works as a terminal chat or as a **web API with separate sessions**. No agent frameworks are used, only a hand-written agent loop, a plugin-style tool registry, **model-written code executed in isolated Docker containers**, a sandboxed file system, grounded Wikipedia research and human approval for destructive actions.
+[![tests](https://github.com/areveeess/sayso/actions/workflows/tests.yml/badge.svg)](https://github.com/areveeess/sayso/actions/workflows/tests.yml)
 
-**Live on AWS:** [ai-harness.duckdns.org](https://ai-harness.duckdns.org). The page is public, but starting a session needs an API key.
+**The AI agent that asks before it acts.** Sayso can research, work with files and run Python, but it only runs code, or creates or replaces a file, on your say-so.
+
+It's a tool-using agent harness built from scratch in Python. It runs either fully on your own machine with [Ollama](https://ollama.com) or on a hosted model (tested on [Groq](https://groq.com)), switched by configuration alone, and works as a terminal chat or as a **web API with separate sessions**. No agent frameworks are used, only a hand-written agent loop, a plugin-style tool registry, **model-written code executed in isolated Docker containers**, a sandboxed file system, grounded Wikipedia research and human approval for destructive actions.
+
+**Live on AWS:** [sayso-agent.duckdns.org](https://sayso-agent.duckdns.org). The page is public, but starting a session needs an API key.
 
 ![Terminal session: approving Python code in the sandbox, a variable kept between calls, a grounded Wikipedia answer, and writing it to a file after approval](demo.gif)
 
@@ -41,9 +45,10 @@ A tool-using AI agent harness built from scratch in Python. It runs either fully
 - **Protected API.** Every endpoint needs an API key in the `X-API-Key` header, and the server refuses to start at all if no key is configured.
 - **Resource limits for sessions.** Only a fixed number of sessions (and so containers) can exist at once, and sessions that sit idle are reclaimed so abandoned ones can't hold the slots forever.
 - **No leftover containers.** Sandboxes are removed when a session is deleted, when the server stops or reloads, and (for anything left by a crash) the next time the server starts. Containers are named after their owner and session (`agent-server-<session id>`, `agent-cli-<id>`), so the server only ever cleans up its own.
+- **Choose the model per session.** The chat page offers the models the server allows, and each session keeps the one it started with. The server checks the choice against its own list, so a caller can't pick any other model on the account.
 - **Any model, one setting.** The agent talks the OpenAI-compatible chat API, so the same code runs on local Ollama or a hosted provider. Three settings in `.env` choose the backend, and with none set it falls back to local Ollama.
 - **Survives model service errors.** A rejected request, an unknown model, a rate limit or a dropped connection becomes a readable reply instead of a crash.
-- **Automated tests.** 30 pytest tests cover the agent loop (with a scripted fake model), the real Docker sandbox, the file tools, session isolation and tool-schema generation. None of them need an LLM or an API key, and all of them run on every push.
+- **Automated tests.** 43 pytest tests cover the agent loop (with a scripted fake model), the web API, the real Docker sandbox, the file tools, session isolation and tool-schema generation. None of them need an LLM or an API key, and all of them run on every push.
 - **An evaluation harness.** `eval.py` runs the same 25 questions through each model and scores the answers and the tools used (see [Evaluation](#evaluation)).
 
 ## How it works
@@ -78,7 +83,7 @@ Adding a new tool takes two steps: write a function with type hints and a clear 
 ### Project structure
 
 ```
-local-ai-agent/
+sayso/
 ├── config.py        # settings: model, round limit, paths, system prompt, sandbox and session limits, API key (read from .env)
 ├── tools.py         # safe_path helper, all 9 tools, the Sandbox class, make_tools(), DANGEROUS set
 ├── agent.py         # agent_turn() (the agent loop), run_tool(), fingerprints(), and the terminal chat in main()
@@ -92,6 +97,8 @@ local-ai-agent/
 ├── test_tools.py    # tests for path safety, the file tools and session isolation
 ├── test_sandbox.py  # tests that run code in a real Docker sandbox
 ├── test_agent.py    # tests for the agent loop (fake model) and repeat-call fingerprints
+├── test_server.py   # tests for the web API: keys, sessions and model choice
+├── test_eval.py     # tests for the evaluation's answer checks
 ├── test_llm.py      # tests for tool-schema generation
 ├── workspace/       # agent files: cli/ for the terminal, server/<session id>/ for each web session
 └── .env             # your API key (ignored by git, never committed)
@@ -448,7 +455,6 @@ These are things I've observed and haven't solved yet:
   - there's no limit on failed key attempts or on messages per minute
   - it's a single small server, so if it goes down, so does the site
 - **An approval exactly at the timeout can be misreported.** If an approval arrives in the same instant the wait times out, the waiter may already have read the denial. The approve endpoint still replies `{"approved": true}`, although the tool didn't run. It can only fail safe, and the message reply's `tool_calls` shows what really happened.
-- **The backend settings can be mixed up.** The three model settings each have their own default, so commenting out only some of them sends a request meant for one backend to another. During testing, the Groq URL and key were active but the model line wasn't, so `qwen2.5:7b` was sent to Groq, which answered `404`. The error came back as a readable reply, and the agent prints its backend at startup, but nothing stops the server from starting with a mismatch.
 - **Expiry is lazy.** An idle session is only removed when someone creates a new session. Until then, its container keeps using memory, and it still answers messages.
 - **Sessions live in memory.** Restarting the server forgets every conversation (the cleanup removes their containers and files).
 - **Each request waits for the whole answer.** A message can take 10 seconds or more, with no progress shown to the caller.
@@ -464,8 +470,8 @@ ollama pull qwen2.5:7b
 docker pull python:3.12-slim
 
 # 2. Get the code
-git clone https://github.com/areveeess/local-ai-agent.git
-cd local-ai-agent
+git clone https://github.com/areveeess/sayso.git
+cd sayso
 
 # 3. Install dependencies
 uv sync
@@ -482,7 +488,7 @@ LLM_BASE_URL=https://api.groq.com/openai/v1
 LLM_API_KEY=your-provider-key
 LLM_MODEL=the-model-id
 ```
-Remove or comment out all three lines together to go back to local Ollama (commenting out only some of them mixes two backends). The agent prints the model it's using when it starts. Two more optional settings control waiting for the model: `LLM_TIMEOUT` (seconds per attempt, default `60`) and `LLM_MAX_RETRIES` (default `2`).
+To offer a choice of models on the chat page, also add `LLM_MODELS` with a comma-separated list from the same provider. Remove or comment out all of these lines together to go back to local Ollama. If the URL is set without a model, the app refuses to start instead of mixing two backends. The agent prints the model it's using when it starts. Two more optional settings control waiting for the model: `LLM_TIMEOUT` (seconds per attempt, default `60`) and `LLM_MAX_RETRIES` (default `2`).
 
 **Run it as a web API instead:**
 
@@ -501,7 +507,8 @@ Open `http://127.0.0.1:8000/` for the chat page and paste your key there, or ope
 
 | Endpoint | What it does |
 |---|---|
-| `POST /sessions` | creates a session with its own sandbox and returns its `session_id` (`429` if the session limit is reached) |
+| `GET /models` | lists the models a session may use, and the default |
+| `POST /sessions` | creates a session with its own sandbox and returns its `session_id` and `model`. Takes an optional `{"model": "..."}` (`400` if it isn't on the list) (`429` if the session limit is reached) |
 | `POST /sessions/{session_id}/messages` | takes `{"text": "..."}` and returns `{"reply": ..., "tool_calls": [...]}`. If the model wants a dangerous tool, the request waits for approval. `409` if the session is already answering a message. |
 | `GET /sessions/{session_id}/pending` | shows the tool call waiting for approval, or `{"pending": null}` |
 | `POST /sessions/{session_id}/approve` | takes `{"allow": true}` or `{"allow": false}` and answers the waiting call (`409` if nothing is waiting). With no answer within `APPROVAL_TIMEOUT` seconds, the call is denied. |
@@ -512,14 +519,14 @@ Every endpoint returns `401` without a valid key, and an unknown or expired `ses
 **Deploy it on a Linux server:** install Docker, uv and Caddy, clone the repository, run `uv sync`, and create `.env` with `HIDE_DOCS=true`. Then create `/etc/systemd/system/agent.service`:
 ```ini
 [Unit]
-Description=Local AI Agent
+Description=Sayso AI agent
 After=network-online.target docker.service
 Wants=network-online.target
 Requires=docker.service
 
 [Service]
 User=ubuntu
-WorkingDirectory=/home/ubuntu/local-ai-agent
+WorkingDirectory=/home/ubuntu/sayso
 ExecStart=/home/ubuntu/.local/bin/uv run fastapi run server.py --host 127.0.0.1 --port 8000
 Restart=always
 RestartSec=5
@@ -551,7 +558,7 @@ use python to set x = 42          (then, in a new message)  use python to show x
 uv run pytest
 ```
 
-30 tests, which don't need an LLM or an API key. The 5 sandbox tests need Docker and are skipped if it isn't running. All of them run automatically on Linux with GitHub Actions on every push and pull request (see the badge at the top).
+43 tests, which don't need an LLM or an API key. The 6 sandbox tests need Docker and are skipped if it isn't running. All of them run automatically on Linux with GitHub Actions on every push and pull request (see the badge at the top).
 - **Agent loop:** tool results, unknown tools, denied tools, repairing rejected calls and the round limit, using a scripted fake model
 - **Docker sandbox:** running code, persistent variables, no network, the mounted workspace, and recovery from a timeout
 - **Session isolation:** one session can't list, read or path-traverse into another's files

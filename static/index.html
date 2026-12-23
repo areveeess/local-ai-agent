@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>Local AI Agent</title>
-<meta name="description" content="Chat with a tool-using AI agent. You approve every code run and file write.">
+<title>Sayso: the AI agent that asks first</title>
+<meta name="description" content="Sayso is an AI agent that asks before it runs code, or creates or replaces a file.">
 <meta name="theme-color" content="#ffffff">
 <meta name="referrer" content="no-referrer">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' shape-rendering='crispEdges'%3E%3Cpath fill='%230c0c0c' d='M0 0h16v16H0z'/%3E%3Cpath fill='%23ff3d7f' d='M5 3h6v1H5zM4 4h3v2H4zM9 4h3v3H9zM8 7h3v1H8zM7 8h2v2H7zM7 11h2v2H7z'/%3E%3C/svg%3E">
@@ -337,7 +337,7 @@ select.input:disabled { background-color: var(--off); border-color: var(--off); 
 <div class="shell">
   <header>
     <div class="bar">
-      <h1>Local AI Agent</h1>
+      <h1>Sayso</h1>
       <div class="status" id="status" data-state="idle" role="status" aria-live="polite"><span class="dot" aria-hidden="true"></span><span id="status-text">No session</span></div>
       <div class="live" id="live" hidden>
         <button class="btn" id="new-session" type="button" aria-label="New session">New<span>&nbsp;session</span></button>
@@ -354,7 +354,7 @@ select.input:disabled { background-color: var(--off); border-color: var(--off); 
         <h2 class="sr-only" id="empty-title">Ask it anything. It asks first.</h2>
         <canvas id="hero" aria-hidden="true"></canvas>
         <div class="col">
-          <p class="intro">This agent looks things up on Wikipedia, works with files and runs Python in a sealed sandbox. Before it runs code or writes a new file, it shows you exactly what and waits for your yes.</p>
+          <p class="intro">This agent looks things up on Wikipedia, works with files and runs Python in a sealed sandbox. Before it runs code, or creates or replaces a file, it shows you exactly what and waits for your yes.</p>
           <div class="tries" role="group" aria-label="Example messages">
             <button class="try" type="button">Use Python to find the 30th Fibonacci number</button>
             <button class="try" type="button">How tall is the Eiffel Tower? Check Wikipedia.</button>
