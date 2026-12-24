@@ -53,8 +53,10 @@ def run_case(case: Path, model=None) -> dict:
     return result
 
 def main():
-    print(f"model: {MODEL}\n")
-    cases = sorted(p for p in (HERE / "bench").iterdir() if p.is_dir())
+    name = sys.argv[1] if len(sys.argv) > 1 else "bench_results.json"
+    folder = sys.argv[2] if len(sys.argv) > 2 else "bench"
+    print(f"model: {MODEL}, projects: {folder}\n")
+    cases = sorted(p for p in (HERE / folder).iterdir() if p.is_dir())
     rows = []
     for case in cases:
         try:
@@ -67,13 +69,12 @@ def main():
             break
         rows.append(row)
         print(f"{row['case']}: fixed={row['fixed']}, reminders={row['reminders']}")
-        if not row["fixed"]:
+        if not row["fixed"] and folder == "bench":
             print("\n".join(row.get("steps", [])))
             print(row.get("error", ""))
     fixed = sum(r["fixed"] for r in rows)
     errors = sum("error" in r for r in rows)
     print(f"\nfixed {fixed}/{len(rows)} ({errors} couldn't finish because of an error)")
-    name = sys.argv[1] if len(sys.argv) > 1 else "bench_results.json"
     with open(HERE / name, "w", encoding="utf-8") as f:
         json.dump(rows, f, indent=2, ensure_ascii=False)
 

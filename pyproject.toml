@@ -28,4 +28,5 @@ dev = [
 ]
 
 [tool.pytest.ini_options]
-addopts = "--ignore=workspace --ignore=bench"
+
+addopts = "--ignore=workspace --ignore=bench --ignore=holdout"
