@@ -111,8 +111,8 @@ def agent_turn(message: list, user_text: str, tools: dict, approve, on_tool, mod
         else:
             content = msg.content or ""
             message.append({"role": "assistant", "content": content})
-            reason = unfinished() if unfinished else None
-            if reason and reminders < 3:
+            reason = unfinished(content) if unfinished and reminders < 3 else None
+            if reason:
                 reminders = reminders + 1
                 message.append({"role": "user", "content": reason})
                 on_tool("reminder", {"said":content}, reason)

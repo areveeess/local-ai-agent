@@ -1,6 +1,8 @@
+import ast
+import re
 import functools
 from pathlib import Path
-from agent import agent_turn, CHANGES_FILES, DENIED, READ_FIRST
+from agent import agent_turn, CHANGES_FILES, DENIED, READ_FIRST, run_tool
 from tools import make_tools, read_text, safe_path, untrusted
 
 CODING_TOOLS = ("list_files", "read_file", "search_code", "edit_file", "write_file", "run_tests")
@@ -39,6 +41,34 @@ def must_read_first(func, sandbox, read):
         return func(path, **rest)     # otherwise run the original tool
     return wrapper
 
+def functions_in(reply):
+    """Return the code of every function the model wrote in its reply's code blocks, by name."""
+    found = {}
+    for block in re.findall(r"```python\n(.*?)```", reply, re.DOTALL):
+        try:
+            tree = ast.parse(block)
+        except SyntaxError:
+            continue
+        for part in tree.body:
+            if isinstance(part, ast.FunctionDef):
+                found[part.name] = ast.get_source_segment(block, part)
+    return found
+
+def find_function(workspace, name):
+    """Return (path, code) of the function with this name, or None. Test files are skipped."""
+    for file in sorted(workspace.rglob("*.py")):
+        if is_test_file(file.name):
+            continue
+        text = file.read_text(encoding="utf-8")
+        try:
+            tree = ast.parse(text)
+        except SyntaxError:
+            continue
+        for part in tree.body:
+            if isinstance(part, ast.FunctionDef) and part.name == name:
+                return file.relative_to(workspace).as_posix(), ast.get_source_segment(text, part)
+    return None
+
 def fix(task: str, sandbox, approve, on_tool, model: str | None = None) -> str:
     """Work on one coding task until the tests pass, the user refuses something, or it runs out of rounds."""
     all_tools = make_tools(sandbox)
@@ -60,11 +90,31 @@ def fix(task: str, sandbox, approve, on_tool, model: str | None = None) -> str:
             read.add(Path(args["path"]).as_posix())
         on_tool(name, args, result)
 
-    def unfinished():
+    def use_code_from(reply):
+        """Put the functions from the model's reply into the files. Returns the names that changed."""
+        changed = []
+        for name, new in functions_in(reply).items():              # the model's message
+            match = find_function(sandbox.workspace, name)
+            if match is None or match[1] == new:
+                continue                                         # not in the project, or already the same
+            path, old = match
+            args = {"path": path, "old": old, "new": new}        # the file's version, the model's version
+            result = run_tool("edit_file", args, tools, approve)
+            log("edit_file", args, result)
+            if result.startswith("edited"):
+                changed.append(name)
+        return changed
+    
+    def unfinished(reply):
         if refused or sandbox.tests_passed:
             return None
         if sandbox.tests_passed is None:
             return "You haven't run the tests since the last change. Call run_tests now."
+        changed = use_code_from(reply)
+        if refused:
+            return None
+        if changed:
+            return f"Your version of {', '.join(changed)} was taken from your reply and put into the file. Call run_tests now."
         return (
             "The tests are still failing. Nothing you write in a reply changes a file: "
             "the code only changes when you call edit_file. "

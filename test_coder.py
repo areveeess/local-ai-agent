@@ -1,6 +1,6 @@
 import pytest
 import agent
-from coder import fix, is_test_file, protect_tests
+from coder import fix, is_test_file, protect_tests, functions_in
 from test_agent import FakeClient, tool_call, answer
 from tools import write_text
 
@@ -98,3 +98,33 @@ def test_must_read_a_file_before_changing_it(tmp_path, monkeypatch):
     ])
     assert reply == "Fixed."
     assert (tmp_path / "cart.py").read_text() == "fixed"
+
+BUGGY = "def double(x):\n    return x + 2\n"
+FIX_IN_REPLY = "Here is the fix:\n```python\ndef double(x):\n    fixed = x * 2\n    return fixed\n```"
+
+
+def fix_from_reply(tmp_path, monkeypatch, approve):
+    write_text(tmp_path, "cart.py", BUGGY)
+    monkeypatch.setattr(agent, "client", FakeClient([
+        tool_call("run_tests", {}),
+        tool_call("read_file", {"path": "cart.py"}),
+        answer(FIX_IN_REPLY),                  # writes the fix but never calls edit_file
+        tool_call("run_tests", {}),
+        answer("Fixed."),
+    ]))
+    return fix("fix it", FakeSandbox(tmp_path), approve, lambda name, args, result: None)
+
+
+def test_code_in_the_reply_is_used(tmp_path, monkeypatch):
+    assert fix_from_reply(tmp_path, monkeypatch, lambda n, a: True) == "Fixed."
+    assert (tmp_path / "cart.py").read_text() == "def double(x):\n    fixed = x * 2\n    return fixed\n"
+
+
+def test_code_in_the_reply_still_needs_approval(tmp_path, monkeypatch):
+    fix_from_reply(tmp_path, monkeypatch, lambda name, args: name != "edit_file")
+    assert (tmp_path / "cart.py").read_text() == BUGGY
+
+
+def test_replies_without_usable_code_give_nothing():
+    assert functions_in("I fixed it!") == {}
+    assert functions_in("```python\ndef broken(:\n```") == {}
