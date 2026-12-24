@@ -139,3 +139,8 @@ def test_edit_gives_no_hint_when_nothing_is_close(tmp_path):
     with pytest.raises(ValueError) as error:
         tools.edit_text(tmp_path, "a.py", "import numpy as np", "import math")
     assert "closest" not in str(error.value)
+
+def test_edit_refuses_a_return_outside_a_function(tmp_path):
+    (tmp_path / "a.py").write_text("x = 1\n", encoding="utf-8")
+    with pytest.raises(ValueError):
+        tools.edit_text(tmp_path, "a.py", "x = 1", "return 1")

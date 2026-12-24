@@ -155,7 +155,7 @@ def write_text(workspace: Path, path: str, content: str) -> str:
 def syntax_error(code: str) -> str:
     """Return what is wrong with the code, or "" if it is valid Python."""
     try:
-        ast.parse(code)
+        compile(code, "<edit>", "exec") 
     except SyntaxError as e:
         return f"{e.msg} on line {e.lineno}"
     return ""

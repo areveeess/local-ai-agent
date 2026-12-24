@@ -91,30 +91,34 @@ def fix(task: str, sandbox, approve, on_tool, model: str | None = None) -> str:
         on_tool(name, args, result)
 
     def use_code_from(reply):
-        """Put the functions from the model's reply into the files. Returns the names that changed."""
-        changed = []
-        for name, new in functions_in(reply).items():              # the model's message
+        """Put the functions from the model's reply into the files. Returns what happened to each one."""
+        notes = []
+        for name, new in functions_in(reply).items():
             match = find_function(sandbox.workspace, name)
             if match is None or match[1] == new:
-                continue                                         # not in the project, or already the same
+                continue
             path, old = match
-            args = {"path": path, "old": old, "new": new}        # the file's version, the model's version
+            args = {"path": path, "old": old, "new": new}
             result = run_tool("edit_file", args, tools, approve)
             log("edit_file", args, result)
             if result.startswith("edited"):
-                changed.append(name)
-        return changed
+                notes.append(f"Your version of {name} was taken from your reply and put into {path}.")
+            else:
+                notes.append(f"Your version of {name} was not used. {result}")
+        return "\n".join(notes)
     
     def unfinished(reply):
         if refused or sandbox.tests_passed:
             return None
         if sandbox.tests_passed is None:
             return "You haven't run the tests since the last change. Call run_tests now."
-        changed = use_code_from(reply)
+        notes = use_code_from(reply)
         if refused:
             return None
-        if changed:
-            return f"Your version of {', '.join(changed)} was taken from your reply and put into the file. Call run_tests now."
+        if sandbox.tests_passed is None:             # at least one function went in
+            return notes + "\nCall run_tests now."
+        if notes:
+            return notes + "\nThe tests are still failing."
         return (
             "The tests are still failing. Nothing you write in a reply changes a file: "
             "the code only changes when you call edit_file. "

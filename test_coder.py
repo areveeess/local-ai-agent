@@ -128,3 +128,18 @@ def test_code_in_the_reply_still_needs_approval(tmp_path, monkeypatch):
 def test_replies_without_usable_code_give_nothing():
     assert functions_in("I fixed it!") == {}
     assert functions_in("```python\ndef broken(:\n```") == {}
+
+def test_model_is_told_when_its_code_was_not_used(tmp_path, monkeypatch):
+    write_text(tmp_path, "cart.py", BUGGY)
+    monkeypatch.setattr(agent, "client", FakeClient([
+        tool_call("run_tests", {}),
+        answer(FIX_IN_REPLY),                  # it hasn't read cart.py, so the code isn't used
+        answer(FIX_IN_REPLY),                  # it has seen the file now
+        tool_call("run_tests", {}),
+        answer("Fixed."),
+    ]))
+    reminders = []
+    fix("fix it", FakeSandbox(tmp_path), lambda n, a: True,
+        lambda name, args, result: reminders.append(result) if name == "reminder" else None)
+    assert "was not used" in reminders[0] and "return x + 2" in reminders[0]
+    assert "was taken from your reply" in reminders[1]
