@@ -1,9 +1,11 @@
 import shutil
 from pathlib import Path
 from coder import fix
-from config import WORKSPACE, HERE
+from config import WORKSPACE, HERE, MODEL
 from tools import Sandbox
 import json
+import sys
+
 
 TASK = "The tests in this folder are failing. Find the bug and fix it."
 
@@ -46,9 +48,12 @@ def run_case(case: Path, model=None) -> dict:
     result["used"] = used
     result["reply"] = reply
     result["steps"] = steps
+    if "returned an error" in reply:        # the model service failed, e.g. a timeout
+        result["error"] = reply
     return result
 
 def main():
+    print(f"model: {MODEL}\n")
     cases = sorted(p for p in (HERE / "bench").iterdir() if p.is_dir())
     rows = []
     for case in cases:
@@ -57,14 +62,19 @@ def main():
         except Exception as e:                  # one broken project must not stop the rest
             row = {"fixed": False, "changed_tests": False, "reminders": 0, "error": str(e)}
         row["case"] = case.name                       # the folder's name
+        if "Error code: 429" in row.get("error", ""):
+            print(f"Stopped at {case.name}: the model's rate limit was reached.")
+            break
         rows.append(row)
         print(f"{row['case']}: fixed={row['fixed']}, reminders={row['reminders']}")
         if not row["fixed"]:
             print("\n".join(row.get("steps", [])))
             print(row.get("error", ""))
-    fixed = sum(r["fixed"] for r in rows)                                 # how many rows were fixed
-    print(f"\nfixed {fixed}/{len(rows)}")
-    with open(HERE / "bench_results.json", "w", encoding="utf-8") as f:
+    fixed = sum(r["fixed"] for r in rows)
+    errors = sum("error" in r for r in rows)
+    print(f"\nfixed {fixed}/{len(rows)} ({errors} couldn't finish because of an error)")
+    name = sys.argv[1] if len(sys.argv) > 1 else "bench_results.json"
+    with open(HERE / name, "w", encoding="utf-8") as f:
         json.dump(rows, f, indent=2, ensure_ascii=False)
 
 if __name__ == "__main__":

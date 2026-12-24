@@ -1,7 +1,7 @@
 import functools
 from pathlib import Path
-from agent import agent_turn, CHANGES_FILES, DENIED
-from tools import make_tools
+from agent import agent_turn, CHANGES_FILES, DENIED, READ_FIRST
+from tools import make_tools, read_text, safe_path, untrusted
 
 CODING_TOOLS = ("list_files", "read_file", "search_code", "edit_file", "write_file", "run_tests")
 
@@ -28,12 +28,24 @@ def protect_tests(func):
         return func(path, **rest)         # otherwise run the original tool
     return wrapper                           # hand back the new function
 
+def must_read_first(func, sandbox, read):
+    """Wrap a tool so that it can't change an existing file the model hasn't read."""
+    @functools.wraps(func)
+    def wrapper(path, **rest):
+        name = Path(path).as_posix()
+        if name not in read and safe_path(sandbox.workspace, path).is_file():   # the set of files it has seen
+            read.add(name)            # it's about to see this file, so remember it
+            return f"{READ_FIRST} {path}, so nothing was changed. Here is the file:\n{untrusted(read_text(sandbox.workspace, path))}\nNow call {func.__name__} again if the change still makes sense."
+        return func(path, **rest)     # otherwise run the original tool
+    return wrapper
+
 def fix(task: str, sandbox, approve, on_tool, model: str | None = None) -> str:
     """Work on one coding task until the tests pass, the user refuses something, or it runs out of rounds."""
     all_tools = make_tools(sandbox)
     tools = {name: all_tools[name] for name in CODING_TOOLS}
+    read = set()                     # the files the model has seen
     for name in ("edit_file", "write_file"):
-        tools[name] = protect_tests(tools[name])
+        tools[name] = protect_tests(must_read_first(tools[name], sandbox, read))
     messages = [{"role": "system", "content": CODER_PROMPT}]
     sandbox.tests_passed = None
     refused = False
@@ -44,6 +56,8 @@ def fix(task: str, sandbox, approve, on_tool, model: str | None = None) -> str:
             refused = True
         elif name in CHANGES_FILES and result.startswith(("edited", "wrote")):
             sandbox.tests_passed = None          # the code changed, so the last test run is out of date
+        elif name == "read_file" and result.startswith("<untrusted>"):
+            read.add(Path(args["path"]).as_posix())
         on_tool(name, args, result)
 
     def unfinished():

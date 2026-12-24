@@ -16,6 +16,7 @@ DENIED = (
     "Tell the user you didn't run it because they declined, "
     "then ask what they'd like to do instead."
 )
+READ_FIRST = "You haven't read"
 
 CHANGES_FILES = {"write_file", "append_file", "edit_file", "run_python"}
 REPAIRABLE = ("tool call validation failed", "failed to parse tool call arguments")
@@ -102,6 +103,8 @@ def agent_turn(message: list, user_text: str, tools: dict, approve, on_tool, mod
                     result = run_tool(names, args, tools, approve)
                     if names in CHANGES_FILES and result != DENIED:
                         seen = {key}
+                    if result.startswith(READ_FIRST):
+                        seen.discard(key)      # the same edit may be right, now it has seen the file
 
                 message.append({"role": "tool", "content": result, "tool_call_id": x.id})
                 on_tool(names, args, result)

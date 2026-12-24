@@ -32,13 +32,14 @@ def test_stopping_early_gets_a_reminder(tmp_path, monkeypatch):
     reply, log, _ = run_fix(tmp_path, monkeypatch, [
         tool_call("run_tests", {}),
         answer("Let's take a look at cart.py."),          # stops while the tests fail
+        tool_call("read_file", {"path": "cart.py"}),
         tool_call("edit_file", EDIT),
         answer("Fixed it!"),                              # claims success without checking
         tool_call("run_tests", {}),
         answer("The total was wrong."),
     ])
     assert reply == "The total was wrong."
-    assert log == ["run_tests", "reminder", "edit_file", "reminder", "run_tests"]
+    assert log == ["run_tests", "reminder", "read_file", "edit_file", "reminder", "run_tests"]
 
 
 def test_refusing_an_edit_ends_the_work(tmp_path, monkeypatch):
@@ -86,3 +87,14 @@ def test_protected_tool_refuses_tests_but_edits_code():
     with pytest.raises(ValueError):
         safe(path="test_cart.py", old="a", new="b")
     assert safe.__name__ == "edit_file"              # wraps kept the name
+
+
+def test_must_read_a_file_before_changing_it(tmp_path, monkeypatch):
+    reply, log, fake = run_fix(tmp_path, monkeypatch, [
+        tool_call("edit_file", EDIT),          # hasn't read cart.py, so nothing changes
+        tool_call("edit_file", EDIT),          # it has seen the file now, so this works
+        tool_call("run_tests", {}),
+        answer("Fixed."),
+    ])
+    assert reply == "Fixed."
+    assert (tmp_path / "cart.py").read_text() == "fixed"
