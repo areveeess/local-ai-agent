@@ -21,7 +21,7 @@ import queue
 import shutil
 import os
 import re
-
+import difflib
 
 # helper, not a tool: keeps all file access inside the workspace
 def safe_path(workspace: Path, path: str) -> Path:
@@ -160,12 +160,34 @@ def syntax_error(code: str) -> str:
         return f"{e.msg} on line {e.lineno}"
     return ""
 
+def tidy(text):
+    """Remove the spaces around each line, so indentation doesn't affect the comparison."""
+    return "\n".join(line.strip() for line in text.splitlines())
+
+
+def closest_lines(text, old):
+    """Return the part of text that looks most like old, or "" if nothing is close."""
+    lines = text.splitlines()
+    size = len(old.splitlines())
+    blocks = {}
+    for i in range(len(lines) - size + 1):
+        block = "\n".join(lines[i:i + size])
+        blocks[tidy(block)] = block      # store: tidied text -> original text
+    best = difflib.get_close_matches(tidy(old), blocks, n=1, cutoff=0.5)
+    return blocks[best[0]] if best else ""      # look up: tidied text -> original text
+
+
 def edit_text(workspace: Path, path: str, old: str, new: str) -> str:
     if not old:
         raise ValueError("old can't be empty. Send the exact text you want to replace.")
+    if old == new:
+        raise ValueError("old and new are the same, so this would change nothing. Send the changed text as new.")
     text = read_text(workspace, path)
     count = text.count(old)
     if count == 0:
+        hint = closest_lines(text, old)       # the file's text, and what the model sent
+        if hint:
+            raise ValueError(f"That text was not found in {path}. The closest text in the file is:\n{untrusted(hint)}\nIf that's what you meant, call edit_file again with old copied exactly from it, including quotes and spaces.")
         raise ValueError(f"That text was not found in {path}. Call read_file to see the current contents, then copy the text exactly, including spaces and line breaks.")
     if count > 1:
         raise ValueError(f"That text appears {count} times in {path}, so it's unclear which one to change. Send it again with more surrounding lines, so that only one place matches.")
@@ -173,7 +195,10 @@ def edit_text(workspace: Path, path: str, old: str, new: str) -> str:
     if path.endswith(".py") and not syntax_error(text):
         problem = syntax_error(updated)                # check the new version
         if problem:
-            raise ValueError(f"Not saved, because this edit would break {path}: {problem}. To put a line break inside a Python string, write it as backslash n, not as a real new line.")
+            advice = ""
+            if "unterminated" in problem:
+                advice = " To put a line break inside a Python string, write it as backslash n, not as a real new line."
+            raise ValueError(f"Not saved, because this edit would break {path}: {problem}.{advice}")
     write_text(workspace, path, updated)
     return f"edited {path}"
 

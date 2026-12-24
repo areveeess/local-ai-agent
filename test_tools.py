@@ -115,3 +115,27 @@ def test_edit_that_breaks_python_is_refused(tmp_path):
     with pytest.raises(ValueError):
         tools.edit_text(tmp_path, "a.py", "text", "text.split('\n')")
     assert tools.read_text(tmp_path, "a.py") == "parts = text\n"
+
+def test_edit_shows_the_closest_text(tmp_path):
+    (tmp_path / "slug.py").write_text('result = ""\nfor char in title:\n    result += "-"\n', encoding="utf-8")
+    with pytest.raises(ValueError) as error:
+        tools.edit_text(tmp_path, "slug.py", "result += '-'", "result += '_'")
+    assert '    result += "-"' in str(error.value)
+
+def test_edit_that_changes_nothing_is_refused(tmp_path):
+    (tmp_path / "a.py").write_text("x = 1\n", encoding="utf-8")
+    with pytest.raises(ValueError):
+        tools.edit_text(tmp_path, "a.py", "x = 1", "x = 1")
+
+
+def test_line_break_advice_only_for_broken_strings(tmp_path):
+    (tmp_path / "a.py").write_text("x = 1\n", encoding="utf-8")
+    with pytest.raises(ValueError) as error:
+        tools.edit_text(tmp_path, "a.py", "x = 1", "def f(:")
+    assert "backslash n" not in str(error.value)
+
+def test_edit_gives_no_hint_when_nothing_is_close(tmp_path):
+    (tmp_path / "a.py").write_text("x = 1\n", encoding="utf-8")
+    with pytest.raises(ValueError) as error:
+        tools.edit_text(tmp_path, "a.py", "import numpy as np", "import math")
+    assert "closest" not in str(error.value)
