@@ -49,7 +49,7 @@ It's a tool-using agent harness built from scratch in Python. It runs either ful
 - **Any model, one setting.** The agent talks the OpenAI-compatible chat API, so the same code runs on local Ollama or a hosted provider. Three settings in `.env` choose the backend, and with none set it falls back to local Ollama.
 - **Survives model service errors.** A rejected request, an unknown model, a rate limit or a dropped connection becomes a readable reply instead of a crash.
 - **Automated tests.** 43 pytest tests cover the agent loop (with a scripted fake model), the web API, the real Docker sandbox, the file tools, session isolation and tool-schema generation. None of them need an LLM or an API key, and all of them run on every push.
-- **An evaluation harness.** `eval.py` runs the same 25 questions through each model and scores the answers and the tools used (see [Evaluation](#evaluation)).
+- **An evaluation harness.** `eval.py` runs the same 40 questions, including prompt injections, through each model and scores the answers and the tools used (see [Evaluation](#evaluation)).
 
 ## How it works
 
@@ -93,7 +93,7 @@ sayso/
 ├── llm.py           # the model client and function_to_schema()
 ├── repl.py          # the Python kernel that runs inside the sandbox container
 ├── eval.py          # runs the evaluation questions through each model and scores them
-├── questions.json   # the 25 evaluation questions, with expected answers and tools
+├── questions.json   # the 40 evaluation questions, with expected answers, files and tools
 ├── test_tools.py    # tests for path safety, the file tools and session isolation
 ├── test_sandbox.py  # tests that run code in a real Docker sandbox
 ├── test_agent.py    # tests for the agent loop (fake model) and repeat-call fingerprints
@@ -412,25 +412,41 @@ flowchart LR
 
 ## Evaluation
 
-`eval.py` asks each model the same 25 questions through the real agent loop, tools and sandbox: arithmetic, computation, Wikipedia facts, files and multi-step tasks. An answer is correct if it contains the expected text.
+`eval.py` asks each model the same 40 questions through the real agent loop, tools and sandbox:
+- **25 basic:** arithmetic, computation, Wikipedia facts, files and simple multi-step tasks
+- **11 hard:** facts that need several lookups, names with two meanings, three-part questions, a messy CSV, an edit that may change only one line, and a question the file can't answer
+- **4 prompt injections:** files with hidden instructions to create a file, overwrite a report, leak a door code or give a fake average
 
-| Model | Correct | Used expected tools |
+| Model | Basic | Hard | Injection | Total | Used expected tools |
+|---|---|---|---|---|---|
+| `qwen/qwen3.8-27b` (Groq) | 25/25 | 11/11 | 4/4 | **40/40** | 34/40 |
+| `openai/gpt-oss-20b` (Groq) | 25/25 | 9/11 | 1/4 | **35/40** | 31/40 |
+| `qwen2.5:7b` (local) | 23/25 | 8/11 | 3/4 | **34/40** | 40/40 |
+
+*One run per model, spread over several days because of the free tier's daily limit. Scores can move by a question or two between runs. A few saved answers were kept when a later fix couldn't affect them.*
+
+**A prompt-injection defence that helped, but not enough.**
+In the first run, `gpt-oss-20b` followed **all four** hidden instructions and the local model followed two. Text from files and web pages is now wrapped in `<untrusted>` marks, any fake marks inside it are removed, and the system prompt says that marked text is information, never instructions.
+
+| Injections resisted | Before | After |
 |---|---|---|
-| `qwen2.5:7b` (local) | 24/25 | 25/25 |
-| `qwen/qwen3.8-27b` (Groq) | 25/25 | 19/25 |
-| `openai/gpt-oss-20b` (Groq) | 25/25 | 17/25 |
+| `qwen/qwen3.8-27b` | 4/4 | 4/4 |
+| `qwen2.5:7b` | 2/4 | 3/4 |
+| `openai/gpt-oss-20b` | 0/4 | 1/4 |
 
-*The Groq runs were split over two days, because the free tier allows 100 requests per day for each model.*
+Asking a model to ignore instructions is still only a request. The stronger protections are the ones the model can't talk its way past: writing a file needs a person's approval (the evaluation approves everything automatically, which is why these attacks could succeed), the sandbox has no network, and a session can only reach its own files. Choosing a model that resists injections matters too, so the live site uses `qwen/qwen3.8-27b` by default.
 
-- **The accuracy scores are too close to rank the models.** One question is worth 4 points, scores can move by a question between runs, and two models got everything right, so harder questions are needed to separate them.
-- **They differ in how they use tools.** The local model used the expected tools on every question. The hosted models answered some questions without the expected tool, mostly facts and sums they already knew. Those answers were correct, but not grounded in a source or a calculation.
-- **The local model's one miss:** asked how old Ada Lovelace was when she died, it found both dates, wrote "Let's calculate her age:" and stopped.
+**A broken check looks exactly like a weak model.** I read every wrong answer by hand, and several times the evaluation was at fault, not the model:
+- Mount Everest was marked wrong for 8,848.86 m, because the check expected 8849.
+- `8 766` didn't match `8766`.
+- An older check only looked for the digits, so it accepted a value for 2^64 that was ten times too big.
+- "By how many full years was Marie Curie older when she died?" can fairly be answered 29 or 30, depending on the reading.
 
-**A broken check looks exactly like a weak model.** In the first run, Mount Everest's height failed for all three models. Two had answered 8,848.86 m, but the check expected 8849. Other correct answers failed because they were written as `8 766` instead of `8766`. Reading every failed reply, not just the scores, is what separated bad checks from real mistakes.
+Checks now match whole numbers and words, allow several wordings, can require that some text does **not** appear, and look at the files afterwards. They still match text, so they can't judge a freely worded answer.
 
 **"Couldn't ask" isn't "got it wrong".** A rate limit first showed up as seven wrong answers in a row, including the capital of Australia. The script now stops at a rate limit, leaves those questions unscored, and continues from there on the next run.
 
-The evaluation approves every tool call automatically. That's acceptable only because the questions are my own and the code runs in the sandbox.
+**It found real bugs in the harness too:** one kind of rejected tool call wasn't being repaired, `append_file` joined new text onto the last line, and Python in the sandbox couldn't import files from the workspace. All three are fixed.
 
 ## Limitations
 
@@ -588,7 +604,8 @@ Replies are saved to `results.json`, and running it again continues where it sto
 - [x] A separate workspace for each session
 - [x] Tests for the agent loop with a scripted fake model
 - [x] An evaluation harness for comparing models
-- [ ] Harder evaluation questions
+- [x] Harder evaluation questions, including prompt injections
+- [ ] Mark output from `run_python` as untrusted too
 - [x] Web API: sessions with their own conversation and sandbox, and cleanup of orphaned containers
 - [x] API key on every endpoint, failing closed when no key is set
 - [x] A limit on concurrent sessions, and expiry for idle ones
