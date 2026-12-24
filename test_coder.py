@@ -1,5 +1,6 @@
+import pytest
 import agent
-from coder import fix
+from coder import fix, is_test_file, protect_tests
 from test_agent import FakeClient, tool_call, answer
 from tools import write_text
 
@@ -69,3 +70,19 @@ def test_failed_edit_does_not_count_as_a_change(tmp_path, monkeypatch):
     fix("fix it", FakeSandbox(tmp_path), lambda n, a: True, lambda n, a, r: results.append((n, r)))
     reminders = [r for n, r in results if n == "reminder"]
     assert len(reminders) == 1 and "still failing" in reminders[0]
+
+def test_only_test_files_are_protected():
+    assert is_test_file("test_cart.py")
+    assert is_test_file("tests/conftest.py")
+    assert not is_test_file("cart.py")
+    assert not is_test_file("latest_prices.py")      # has "test_" inside, but doesn't start with it
+
+
+def test_protected_tool_refuses_tests_but_edits_code():
+    def edit_file(path: str, old: str, new: str) -> str:
+        return f"edited {path}"
+    safe = protect_tests(edit_file)
+    assert safe(path="cart.py", old="a", new="b") == "edited cart.py"
+    with pytest.raises(ValueError):
+        safe(path="test_cart.py", old="a", new="b")
+    assert safe.__name__ == "edit_file"              # wraps kept the name
