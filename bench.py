@@ -52,31 +52,49 @@ def run_case(case: Path, model=None) -> dict:
         result["error"] = reply
     return result
 
+def load_rows(path):
+    """Return the rows saved by an earlier run, or an empty list."""
+    if not path.exists():
+        return []                                    # nothing saved yet
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def save_rows(path, rows):
+    path.write_text(json.dumps(rows, indent=2, ensure_ascii=False), encoding="utf-8")
+
+
 def main():
-    name = sys.argv[1] if len(sys.argv) > 1 else "bench_results.json"
+    path = HERE / (sys.argv[1] if len(sys.argv) > 1 else "bench_results.json")
     folder = sys.argv[2] if len(sys.argv) > 2 else "bench"
-    print(f"model: {MODEL}, projects: {folder}\n")
     cases = sorted(p for p in (HERE / folder).iterdir() if p.is_dir())
-    rows = []
+    rows = load_rows(path)
+    done = {row["case"] for row in rows}                 # the names of the finished projects
+    print(f"model: {MODEL}, projects: {folder}, already done: {len(done)}\n")
+    if any(row.get("model") != MODEL for row in rows):
+        print(f"{path.name} belongs to a different model. Use another file name.")
+        return
     for case in cases:
+        if case.name in done:                          # finished in an earlier run
+            continue
         try:
             row = run_case(case)
-        except Exception as e:                  # one broken project must not stop the rest
+        except Exception as e:                        # one broken project must not stop the rest
             row = {"fixed": False, "changed_tests": False, "reminders": 0, "error": str(e)}
-        row["case"] = case.name                       # the folder's name
+        row["case"] = case.name
+        row["model"] = MODEL
         if "Error code: 429" in row.get("error", ""):
-            print(f"Stopped at {case.name}: the model's rate limit was reached.")
+            print(f"Stopped at {case.name}: the model's rate limit was reached. Run the same command later to continue.")
             break
         rows.append(row)
+        save_rows(path, rows)                          # everything so far
         print(f"{row['case']}: fixed={row['fixed']}, reminders={row['reminders']}")
         if not row["fixed"] and folder == "bench":
             print("\n".join(row.get("steps", [])))
             print(row.get("error", ""))
     fixed = sum(r["fixed"] for r in rows)
     errors = sum("error" in r for r in rows)
-    print(f"\nfixed {fixed}/{len(rows)} ({errors} couldn't finish because of an error)")
-    with open(HERE / name, "w", encoding="utf-8") as f:
-        json.dump(rows, f, indent=2, ensure_ascii=False)
+    print(f"\nfixed {fixed}/{len(rows)} of {len(cases)} projects ({errors} couldn't finish because of an error)")
+
 
 if __name__ == "__main__":
     main()

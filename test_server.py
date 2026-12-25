@@ -89,3 +89,36 @@ def test_a_working_session_is_not_expired(client, monkeypatch):
     server.SESSIONS[busy]["lock"].release()
     server.expire_idle_sessions()
     assert busy not in server.SESSIONS
+
+def upload(client, session_id, path="cart.py", content="x = 1"):
+    return client.post(f"/sessions/{session_id}/files", json={"path": path, "content": content}).status_code
+
+
+def test_upload_saves_a_file(client, tmp_path):
+    session_id = start_session(client, tmp_path)
+    assert upload(client, session_id) == 200
+    assert (tmp_path / "cart.py").read_text() == "x = 1"
+
+
+def test_upload_stays_inside_the_workspace(client, tmp_path):
+    workspace = tmp_path / "session"
+    workspace.mkdir()
+    session_id = start_session(client, workspace)
+    assert upload(client, session_id, path="../outside.py") == 400
+    assert not (tmp_path / "outside.py").exists()
+
+
+def test_upload_limits(client, monkeypatch, tmp_path):
+    monkeypatch.setattr(server, "MAX_FILE_SIZE", 5)
+    monkeypatch.setattr(server, "MAX_FILES", 1)
+    session_id = start_session(client, tmp_path)
+    assert upload(client, session_id, content="x" * 6) == 413      # too big
+    assert upload(client, session_id, path="a.py") == 200
+    assert upload(client, session_id, path="b.py") == 409          # too many files
+    assert upload(client, session_id, path="a.py") == 200          # replacing a file is fine
+
+
+def test_no_uploads_while_the_agent_is_working(client, tmp_path):
+    session_id = start_session(client, tmp_path)
+    server.SESSIONS[session_id]["lock"].acquire()
+    assert upload(client, session_id) == 409

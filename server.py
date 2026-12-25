@@ -1,7 +1,7 @@
 from fastapi import FastAPI, HTTPException, Depends, APIRouter
 from fastapi.security import APIKeyHeader
-from tools import get_current_time, add_numbers, Sandbox, make_tools
-from config import API_KEY, SYSTEM_PROMPT, MAX_SESSIONS,SESSION_IDLE_TIMEOUT, HIDE_DOCS, APPROVAL_TIMEOUT, HERE, WORKSPACE, MODELS
+from tools import get_current_time, add_numbers, Sandbox, make_tools, safe_path, write_text
+from config import API_KEY, SYSTEM_PROMPT, MAX_SESSIONS,SESSION_IDLE_TIMEOUT, HIDE_DOCS, APPROVAL_TIMEOUT, HERE, WORKSPACE, MODELS, MAX_FILE_SIZE, MAX_FILES
 from pydantic import BaseModel
 import uuid
 import subprocess
@@ -30,6 +30,10 @@ class SessionRequest(BaseModel):
 
 class ApproveRequest(BaseModel):
     allow: bool
+
+class FileRequest(BaseModel):
+    path: str
+    content: str
 
 def require_api_key(key: str | None = Depends(api_key_header)):
     if key is None or not secrets.compare_digest(key, API_KEY):
@@ -138,6 +142,30 @@ def delete_session(session_id: str):
         SESSIONS[session_id]["sandbox"].discard()
         del SESSIONS[session_id]
     return {"deleted": session_id}
+
+@router.post("/sessions/{session_id}/files")
+def upload_file(session_id: str, req: FileRequest):
+    with SESSIONS_LOCK:
+        if session_id not in SESSIONS:
+            raise HTTPException(status_code=404, detail="Session Not Found")
+        session = SESSIONS[session_id]
+        session["last_used"] = time.monotonic()
+
+    if len(req.content) > MAX_FILE_SIZE:                             # the size limit
+        raise HTTPException(status_code=413, detail=f"That file is too big. The limit is {MAX_FILE_SIZE} characters.")
+    if not session["lock"].acquire(blocking=False):
+        raise HTTPException(status_code=409, detail="The agent is still working. Wait for it to finish, then upload again.")
+    try:
+        workspace = session["sandbox"].workspace
+        count = sum(1 for file in workspace.rglob("*") if file.is_file())
+        if count >= MAX_FILES and not safe_path(workspace, req.path).is_file():      # the file limit
+            raise HTTPException(status_code=409, detail=f"This session already has {MAX_FILES} files, which is the limit.")
+        write_text(workspace, req.path, req.content)               # the file's text
+    except (ValueError, OSError):
+        raise HTTPException(status_code=400, detail="That file name can't be used.")
+    finally:
+        session["lock"].release()
+    return {"uploaded": req.path}
 
 def run_fix(session, task, approve, on_tool) -> str:
     """Handle a /fix message, and add it to the conversation so the agent can talk about it later."""
