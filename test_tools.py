@@ -152,3 +152,15 @@ def test_a_discarded_sandbox_never_starts_again(tmp_path, monkeypatch):
     with pytest.raises(tools.SandboxGone):
         sandbox.restart()
     assert not (tmp_path / "work").exists()
+
+def test_a_failed_write_keeps_the_old_file(tmp_path):
+    tools.write_text(tmp_path, "a.txt", "precious")
+    with pytest.raises(ValueError):
+        tools.write_text(tmp_path, "a.txt", "half an emoji: \ud83d")
+    assert (tmp_path / "a.txt").read_text() == "precious"
+
+
+def test_append_cannot_create_a_file(tmp_path):
+    with pytest.raises(ValueError):
+        tools.append_text(tmp_path, "conftest.py", "x = 1")
+    assert not (tmp_path / "conftest.py").exists()

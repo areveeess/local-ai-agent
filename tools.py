@@ -146,10 +146,10 @@ def list_dir(workspace: Path, path: str = "") -> str:
 
 
 def write_text(workspace: Path, path: str, content: str) -> str:
+    data = content.encode("utf-8")          # fails here, before the file is touched
     p = safe_path(workspace, path)
     p.parent.mkdir(parents=True, exist_ok=True)
-    with open(p, "w", encoding="utf-8") as f:
-        f.write(content)
+    p.write_bytes(data)                      # save the bytes you already made
     return f"wrote {len(content)} characters to {path}"
 
 def syntax_error(code: str) -> str:
@@ -229,11 +229,11 @@ def search_text(workspace: Path, query: str) -> str:
 
 def append_text(workspace: Path, path: str, content: str) -> str:
     p = safe_path(workspace, path)
-    p.parent.mkdir(parents=True, exist_ok=True)
-    if p.exists():
-        existing = p.read_text(encoding="utf-8")
-        if existing and not existing.endswith("\n"):
-            content = "\n" + content          # start on a new line instead of joining the last one
+    if not p.is_file():                             # is it an existing file?
+        raise ValueError(f"{path} doesn't exist yet, so there is nothing to add to. Use write_file to create it.")
+    existing = p.read_text(encoding="utf-8")
+    if existing and not existing.endswith("\n"):
+        content = "\n" + content            # start on a new line instead of joining the last one
     with open(p, "a", encoding="utf-8") as f:
         f.write(content)
     return f"appended {len(content)} characters to {path}"
