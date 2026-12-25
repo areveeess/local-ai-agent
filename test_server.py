@@ -1,7 +1,8 @@
 import pytest
 from fastapi.testclient import TestClient
 import server
-
+import threading
+import time
 
 class FakeSandbox:
     """Stands in for the Docker sandbox, so these tests don't need Docker."""
@@ -136,3 +137,37 @@ def test_deleting_a_session_stops_the_agent(client, monkeypatch, tmp_path):
     session_id = start_session(client, tmp_path)
     assert client.post(f"/sessions/{session_id}/messages", json={"text": "hi"}).status_code == 404
     assert steps == ["before"]
+
+def wait_for_request(client, session_id):
+    """Ask the server what is waiting for approval until there is something."""
+    for _ in range(100):
+        pending = client.get(f"/sessions/{session_id}/pending").json()["pending"]
+        if pending:
+            return pending
+        time.sleep(0.02)
+    raise AssertionError("nothing asked for approval")
+
+
+def test_a_late_yes_cannot_approve_the_next_request(client, monkeypatch, tmp_path):
+    answers = []
+
+    def fake_turn(messages, text, tools, approve, on_tool, model=None):
+        monkeypatch.setattr(server, "APPROVAL_TIMEOUT", 0.3)
+        answers.append(approve("run_python", {}))       # nobody answers this one in time
+        monkeypatch.setattr(server, "APPROVAL_TIMEOUT", 5)
+        answers.append(approve("write_file", {}))
+        return "ok"
+
+    monkeypatch.setattr(server, "agent_turn", fake_turn)
+    session_id = start_session(client, tmp_path)
+    path = f"/sessions/{session_id}"
+    turn = threading.Thread(target=client.post, args=(path + "/messages",), kwargs={"json": {"text": "hi"}})
+    turn.start()
+    first = wait_for_request(client, session_id)
+    time.sleep(0.5)                                     # the first request times out
+    second = wait_for_request(client, session_id)
+
+    assert client.post(path + "/approve", json={"id": first["id"], "allow": True}).status_code == 409
+    assert client.post(path + "/approve", json={"id": second["id"], "allow": False}).status_code == 200
+    turn.join()
+    assert answers == [False, False]

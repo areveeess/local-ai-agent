@@ -29,6 +29,7 @@ class SessionRequest(BaseModel):
 
 
 class ApproveRequest(BaseModel):
+    id: str 
     allow: bool
 
 class FileRequest(BaseModel):
@@ -192,6 +193,7 @@ def send_message(session_id: str, req: MessageRequest):
     def web_approve(name, args) -> bool:
         event = threading.Event()
         pending = {
+            "id": uuid.uuid4().hex,
             "name": name,
             "args": args,
             "event": event,
@@ -233,7 +235,7 @@ def get_pending(session_id: str):
 
     if pending is None:
         return {"pending": None}
-    return {"pending": {"name": pending["name"], "args": pending["args"]}}
+    return {"pending": {"id": pending["id"], "name": pending["name"], "args": pending["args"]}}
 
 
 @router.post("/sessions/{session_id}/approve")
@@ -243,8 +245,8 @@ def approve(session_id: str, req: ApproveRequest):
             raise HTTPException(status_code=404, detail="Session Not Found")
         pending = SESSIONS[session_id]["pending"]
 
-    if pending is None:
-        raise HTTPException(status_code=409, detail="Nothing is waiting for approval in this session.") 
+    if pending is None or pending["id"] != req.id or pending["event"].is_set():
+        raise HTTPException(status_code=409, detail="That request is no longer waiting for an answer.")
     pending["allow"] = req.allow
     pending["event"].set()  
     return {"approved": req.allow}

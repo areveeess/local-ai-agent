@@ -1888,7 +1888,7 @@ select.input:disabled { background-color: var(--off); border-color: var(--off); 
     const { pendingSig: sig, asking, turn } = state;
     state.answered = allow ? 'yes' : 'no';       // on its way: until the server replies, this request isn't unanswered
     try {
-      await api('POST', sessionPath('/approve'), { allow });
+      await api('POST', sessionPath('/approve'), { id: JSON.parse(sig).id, allow });
       if (state.turn !== turn) return;           // the turn or the session ended meanwhile
       if (state.pendingSig === sig) closeAnswered();
       decide(allow ? 'yes' : 'no', asking);
