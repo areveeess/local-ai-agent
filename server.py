@@ -7,6 +7,7 @@ import uuid
 import subprocess
 from contextlib import asynccontextmanager
 from agent import agent_turn
+from coder import fix, is_test_file
 import secrets
 import time
 import threading
@@ -56,6 +57,8 @@ def expire_idle_sessions():
     now = time.monotonic()
     expired = []
     for session_id, session in SESSIONS.items():
+        if session["lock"].locked():
+            continue
         if now-session["last_used"]> SESSION_IDLE_TIMEOUT:
             expired.append(session_id)
 
@@ -75,6 +78,7 @@ async def lifespan(app):
 
 app = FastAPI(lifespan=lifespan, docs_url=None if HIDE_DOCS else "/docs", redoc_url= None if HIDE_DOCS else "/redoc", openapi_url=None if HIDE_DOCS else "/openapi.json", )
 SESSIONS = {}
+DEFAULT_TASK = "The tests in this folder are failing. Find the bug and fix it."
 SESSIONS_LOCK = threading.Lock()
 
 
@@ -135,6 +139,16 @@ def delete_session(session_id: str):
         del SESSIONS[session_id]
     return {"deleted": session_id}
 
+def run_fix(session, task, approve, on_tool) -> str:
+    """Handle a /fix message, and add it to the conversation so the agent can talk about it later."""
+    workspace = session["sandbox"].workspace
+    if not any(is_test_file(file.name) for file in workspace.rglob("*.py")):      # is there a test file?
+        return "There are no tests in this workspace. /fix needs at least one test file, like test_cart.py, to know when the bug is fixed."
+    reply = fix(task, session["sandbox"], approve, on_tool, model=session["model"])
+    session["message"].append({"role": "user", "content": f"/fix {task}"})
+    session["message"].append({"role": "assistant", "content": reply})
+    return reply
+
 @router.post("/sessions/{session_id}/messages")
 def send_message(session_id: str, req: MessageRequest):
     with SESSIONS_LOCK:
@@ -164,7 +178,11 @@ def send_message(session_id: str, req: MessageRequest):
     if not session["lock"].acquire(blocking=False):
         raise HTTPException(status_code=409, detail="This session is still answering a previous message. Wait for it to finish, then try again.")
     try:
-        reply = agent_turn(session["message"], req.text, session["tools"], web_approve, web_log, model=session["model"])                   
+        command, _, task = req.text.strip().partition(" ")
+        if command == "/fix":
+            reply = run_fix(session, task.strip() or DEFAULT_TASK, web_approve, web_log)
+        else:
+            reply = agent_turn(session["message"], req.text, session["tools"], web_approve, web_log, model=session["model"])
         session["last_used"] = time.monotonic()   
     finally:
         session["lock"].release()

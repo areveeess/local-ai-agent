@@ -50,3 +50,42 @@ def test_messages_use_the_sessions_model(client, monkeypatch):
         session_id = client.post("/sessions", json={"model": model}).json()["session_id"]
         client.post(f"/sessions/{session_id}/messages", json={"text": "hi"})
     assert used == ["model-a", "model-b"]
+
+def start_session(client, workspace):
+    session_id = client.post("/sessions").json()["session_id"]
+    server.SESSIONS[session_id]["sandbox"].workspace = workspace
+    return session_id
+
+
+def test_fix_uses_the_coder(client, monkeypatch, tmp_path):
+    (tmp_path / "test_cart.py").write_text("")
+    tasks = []
+
+    def fake_fix(task, sandbox, approve, on_tool, model=None):
+        tasks.append(task)
+        return "Fixed."
+
+    monkeypatch.setattr(server, "fix", fake_fix)
+    session_id = start_session(client, tmp_path)
+    reply = client.post(f"/sessions/{session_id}/messages", json={"text": "/fix the total is wrong"}).json()["reply"]
+    assert reply == "Fixed."
+    assert tasks == ["the total is wrong"]
+    assert server.SESSIONS[session_id]["message"][-1]["content"] == "Fixed."
+
+
+def test_fix_needs_a_test_file(client, monkeypatch, tmp_path):
+    monkeypatch.setattr(server, "fix", None)          # calling it would crash
+    session_id = start_session(client, tmp_path)
+    reply = client.post(f"/sessions/{session_id}/messages", json={"text": "/fix"}).json()["reply"]
+    assert "no tests" in reply
+
+
+def test_a_working_session_is_not_expired(client, monkeypatch):
+    monkeypatch.setattr(server, "SESSION_IDLE_TIMEOUT", -1)       # everything counts as idle
+    busy = client.post("/sessions").json()["session_id"]
+    server.SESSIONS[busy]["lock"].acquire()
+    server.expire_idle_sessions()
+    assert busy in server.SESSIONS
+    server.SESSIONS[busy]["lock"].release()
+    server.expire_idle_sessions()
+    assert busy not in server.SESSIONS
