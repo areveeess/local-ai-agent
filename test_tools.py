@@ -144,3 +144,11 @@ def test_edit_refuses_a_return_outside_a_function(tmp_path):
     (tmp_path / "a.py").write_text("x = 1\n", encoding="utf-8")
     with pytest.raises(ValueError):
         tools.edit_text(tmp_path, "a.py", "x = 1", "return 1")
+
+def test_a_discarded_sandbox_never_starts_again(tmp_path, monkeypatch):
+    monkeypatch.setattr(tools.subprocess, "run", lambda *args, **kwargs: None)
+    sandbox = tools.Sandbox(workspace=tmp_path / "work")
+    sandbox.discard()
+    with pytest.raises(tools.SandboxGone):
+        sandbox.restart()
+    assert not (tmp_path / "work").exists()

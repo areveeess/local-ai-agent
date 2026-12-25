@@ -1,6 +1,6 @@
 from fastapi import FastAPI, HTTPException, Depends, APIRouter
 from fastapi.security import APIKeyHeader
-from tools import get_current_time, add_numbers, Sandbox, make_tools, safe_path, write_text
+from tools import get_current_time, add_numbers, Sandbox, make_tools, safe_path, write_text, SandboxGone
 from config import API_KEY, SYSTEM_PROMPT, MAX_SESSIONS,SESSION_IDLE_TIMEOUT, HIDE_DOCS, APPROVAL_TIMEOUT, HERE, WORKSPACE, MODELS, MAX_FILE_SIZE, MAX_FILES
 from pydantic import BaseModel
 import uuid
@@ -139,8 +139,10 @@ def delete_session(session_id: str):
         if session_id not in SESSIONS:
             raise HTTPException(status_code=404, detail="Session Not Found")
 
-        SESSIONS[session_id]["sandbox"].discard()
-        del SESSIONS[session_id]
+        session = SESSIONS.pop(session_id)         # removes it and gives it to us
+        session["sandbox"].discard()
+        if session["pending"]:
+            session["pending"]["event"].set()      # stop waiting: nobody can answer any more
     return {"deleted": session_id}
 
 @router.post("/sessions/{session_id}/files")
@@ -201,6 +203,8 @@ def send_message(session_id: str, req: MessageRequest):
         return pending["allow"]
 
     def web_log(name, args, result):
+        if session["sandbox"].discarded:
+            raise SandboxGone("This session was deleted.")
         tool_calls.append({"name": name, "args": args, "result": str(result)[:500]})
 
     if not session["lock"].acquire(blocking=False):
@@ -212,6 +216,8 @@ def send_message(session_id: str, req: MessageRequest):
         else:
             reply = agent_turn(session["message"], req.text, session["tools"], web_approve, web_log, model=session["model"])
         session["last_used"] = time.monotonic()   
+    except SandboxGone:
+        raise HTTPException(status_code=404, detail="Session Not Found")
     finally:
         session["lock"].release()
 

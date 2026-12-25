@@ -238,6 +238,8 @@ def append_text(workspace: Path, path: str, content: str) -> str:
         f.write(content)
     return f"appended {len(content)} characters to {path}"
 
+class SandboxGone(Exception):
+    """The session was deleted while the agent was still working."""
 
 class Sandbox:
     def __init__(self, session_id = None, owner = "cli", workspace=None):
@@ -248,8 +250,11 @@ class Sandbox:
         self.repl = None
         self.output = None
         self.tests_passed = None      # True, False, or None if the tests need running
+        self.discarded = False
 
     def start(self):
+        if self.discarded:
+            raise SandboxGone("This session was deleted.")
         self.workspace.mkdir(parents=True, exist_ok=True)
         user_args = []
         if hasattr(os, "getuid"):
@@ -309,6 +314,7 @@ class Sandbox:
         self.start()
 
     def discard(self):
+        self.discarded = True
         self.stop()
         shutil.rmtree(self.workspace, ignore_errors=True)
 

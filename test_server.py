@@ -7,13 +7,13 @@ class FakeSandbox:
     """Stands in for the Docker sandbox, so these tests don't need Docker."""
     def __init__(self, session_id, owner):
         self.workspace = None
+        self.discarded = False
 
     def start(self):
         pass
 
     def discard(self):
-        pass
-
+        self.discarded = True
 
 @pytest.fixture
 def client(monkeypatch):
@@ -122,3 +122,17 @@ def test_no_uploads_while_the_agent_is_working(client, tmp_path):
     session_id = start_session(client, tmp_path)
     server.SESSIONS[session_id]["lock"].acquire()
     assert upload(client, session_id) == 409
+
+def test_deleting_a_session_stops_the_agent(client, monkeypatch, tmp_path):
+    steps = []
+
+    def fake_turn(messages, text, tools, approve, on_tool, model=None):
+        client.delete(f"/sessions/{session_id}")        # deleted while the agent is working
+        steps.append("before")
+        on_tool("read_file", {}, "")
+        steps.append("after")
+
+    monkeypatch.setattr(server, "agent_turn", fake_turn)
+    session_id = start_session(client, tmp_path)
+    assert client.post(f"/sessions/{session_id}/messages", json={"text": "hi"}).status_code == 404
+    assert steps == ["before"]
