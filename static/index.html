@@ -65,13 +65,15 @@ canvas { display: block; }
 /* Vanta draws its square dots here; plain white is the reduced-motion and no-WebGL version */
 #bg {
   position: fixed; inset: 0; z-index: 0; opacity: .7;
-  /* never behind the reading column */
+  /* only in the side margins, never behind the reading column */
   mask-image: linear-gradient(90deg, #000 0, #000 calc(50% - 520px), transparent calc(50% - 445px), transparent calc(50% + 445px), #000 calc(50% + 520px));
 }
 #bg:has(~ .shell #empty[hidden]) { opacity: .4; }
 .shell { position: relative; z-index: 1; height: 100vh; height: 100dvh; display: flex; flex-direction: column; }
 .shell > * { flex: none; }
-.shell > .log { flex: 1 1 auto; }
+.shell > .log { flex: 1 1 0; }
+/* On a screen too short for it, a request scrolls inside its band and keeps its buttons in view */
+.shell > .approval { flex: 0 1 auto; min-height: 0; overflow: hidden auto; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: #fff transparent; }
 .col { width: min(var(--col), 100% - 2 * var(--gut)); margin-inline: auto; }
 
 /* Header */
@@ -109,6 +111,13 @@ select.input {
 .input:hover:not(:disabled) { background-color: var(--tint); }
 select.input:disabled { background-color: var(--off); border-color: var(--off); color: var(--off-ink); }
 .live .input { width: auto; max-width: 230px; }
+#start-session { min-width: 148px; }
+.key-box { position: relative; }
+.key-box .input { padding-right: 78px; }
+.input[aria-invalid="true"]:not(:disabled) { background-color: var(--pink-soft); }
+.key-show { position: absolute; inset: 0 0 0 auto; min-width: 66px; padding: 0 12px; border: 0; background: none; font-weight: 600; font-size: .9375rem; }
+.key-show:hover { background: var(--ink); color: #fff; }
+.key-show:focus-visible { outline-offset: -5px; }
 
 /* Notice */
 .notice {
@@ -118,15 +127,21 @@ select.input:disabled { background-color: var(--off); border-color: var(--off); 
 .notice[data-tone="info"] { background: var(--tint); }
 .notice svg { width: 22px; height: 22px; display: block; }
 .notice-text { flex: 1; margin: 0; font-size: 1rem; line-height: 1.45; }
+.notice-actions { display: flex; flex-wrap: wrap; gap: 10px; }
 .notice-actions:empty { display: none; }
+.notice.is-question { padding-right: 10px; }
 .icon-btn { display: grid; place-items: center; flex: none; width: 44px; height: 44px; background: none; border: 0; }
-.icon-btn:hover { background: var(--ink); color: #fff; }
+.icon-btn:hover:not(:disabled) { background: var(--ink); color: #fff; }
+.icon-btn:active:not(:disabled) { transform: translateY(2px); }
+.icon-btn:disabled { background: var(--off); color: var(--off-ink); }
 .icon-btn svg { width: 16px; height: 16px; }
 
 /* Conversation */
-.log { min-height: 0; overflow: hidden auto; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: var(--ink) transparent; }
+/* position: relative keeps the hidden "You:" labels inside, so they can't stretch the page */
+.log { position: relative; min-height: 0; overflow: hidden auto; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: var(--ink) transparent; }
 .log { mask-image: linear-gradient(#000 calc(100% - 20px), transparent); }
 .log:focus { outline: none; }
+.log:focus-visible { outline: 3px solid var(--ink); outline-offset: -3px; }
 .log-inner { display: flex; flex-direction: column; padding-bottom: 32px; }
 .log-inner > * { flex: none; width: min(var(--col), 100% - 2 * var(--gut)); margin-inline: auto; }
 .log-inner > .empty { width: 100%; }
@@ -140,6 +155,10 @@ select.input:disabled { background-color: var(--off); border-color: var(--off); 
 }
 .try:hover { background: var(--pink); border-color: var(--pink); }
 .try:active { transform: translateY(2px); }
+.try:disabled { background: var(--off); border-color: var(--off); color: var(--off-ink); }
+/* Loads files instead of sending a message, so it is outlined like the other actions */
+.try-project { display: inline-flex; align-items: center; gap: 10px; background: var(--paper); border-color: var(--ink); }
+.try-project svg { width: 18px; height: 18px; }
 
 .msg-user {
   margin-top: 40px; font: 400 var(--px2)/1.05 var(--pixel);
@@ -176,13 +195,14 @@ select.input:disabled { background-color: var(--off); border-color: var(--off); 
 .md-lang { padding: 5px 14px; background: var(--ink); color: #fff; font: .8125rem/1.5 var(--mono); }
 .md-code pre { margin: 0; padding: 14px; overflow: auto; max-height: 420px; }
 .md-code code { padding: 0; background: none; font: .9375rem/1.65 var(--mono); white-space: pre; }
-.md-table { overflow-x: auto; border: 2px solid var(--ink); }
+.md-table { overflow-x: auto; overflow-wrap: break-word; border: 2px solid var(--ink); }
 .md-table table { border-collapse: collapse; width: 100%; font-size: 1rem; }
 .md-table th, .md-table td { padding: 9px 14px; text-align: left; border-bottom: 1px solid var(--rule); vertical-align: top; }
 .md-table th { border-bottom: 2px solid var(--ink); font-weight: 700; white-space: nowrap; }
 .md-table tr:last-child td { border-bottom: 0; }
 
 .event { display: flex; align-items: center; gap: 10px; margin-top: 18px; font-size: .9375rem; line-height: 1.45; color: var(--ink-2); }
+.event span { min-width: 0; overflow-wrap: anywhere; }
 .event svg { width: 14px; height: 14px; }
 .event[data-tone="yes"], .event[data-tone="no"] { color: var(--ink); font-weight: 600; }
 .event[data-tone="no"] svg { color: #d1104f; }
@@ -196,6 +216,12 @@ select.input:disabled { background-color: var(--off); border-color: var(--off); 
 .tool summary svg { width: 12px; height: 12px; }
 .tool[open] summary svg { transform: rotate(90deg); }
 .tool-name { white-space: nowrap; }
+.tool[data-tone="bad"] .tool-name { color: var(--ink); font-weight: 600; }
+.tool-said { flex: none; display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+.tool-said svg { width: 12px; height: 12px; }
+.tool-said[data-tone="no"] { color: var(--ink); font-weight: 600; }
+.tool-said[data-tone="no"] svg { color: #d1104f; }
+.tool .tool-said svg { transform: none; }
 .tool-sum { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: .875rem/1.5 var(--mono); }
 .tool-body { padding: 2px 0 14px 22px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; }
 .tool-label { margin-top: 4px; font-size: .875rem; font-weight: 600; }
@@ -203,6 +229,12 @@ select.input:disabled { background-color: var(--off); border-color: var(--off); 
   margin: 0; padding: 12px 14px; max-height: 240px; overflow: auto; background: var(--tint);
   font: .875rem/1.55 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere;
 }
+.tool-cut { margin: 0; font-size: .875rem; line-height: 1.45; }
+.again {
+  display: block; min-height: 44px; margin-top: 6px; padding: 0; border: 0; background: none; text-align: left;
+  color: var(--ink-2); font-size: .9375rem; font-weight: 500; text-decoration: underline 2px var(--ink-2); text-underline-offset: 4px;
+}
+.again:hover { color: var(--ink); text-decoration-color: var(--pink); }
 
 .working { display: flex; align-items: center; gap: 14px; margin-top: 20px; color: var(--ink-2); }
 .cells { display: flex; gap: 4px; }
@@ -219,17 +251,28 @@ select.input:disabled { background-color: var(--off); border-color: var(--off); 
 .approval:focus-visible { outline: 4px solid var(--pink); outline-offset: -4px; }
 .approval :focus-visible { outline-color: #fff; }
 #band { position: absolute; inset: 0; width: 100%; height: 100%; }
-.ask { position: relative; display: grid; grid-template-columns: 340px minmax(0, 1fr); gap: 0 44px; padding-block: 34px; }
+.ask { position: relative; display: grid; grid-template-columns: 340px minmax(0, 1fr); gap: 0 44px; padding-block: 34px 22px; }
+/* Lines up with the conversation on the left, and gives code the room to its right */
+.ask.col {
+  --side: max(var(--gut), (100% - var(--col)) / 2);
+  width: min(1080px, 100% - var(--side) - var(--gut)); margin-inline: var(--side) 0;
+}
 #word { width: 100%; height: 232px; }
 .ask-what h2 { margin: 18px 0 0; font-size: 1.1875rem; line-height: 1.35; font-weight: 700; }
 .approval-meta { margin: 4px 0 0; overflow-wrap: anywhere; }
 .approval-meta code { font: .9375rem/1.5 var(--mono); }
+.approval-meta .count { display: block; }
 .approval-hint { margin: 6px 0 0; font-size: 1rem; line-height: 1.45; color: #d6d6d6; text-wrap: balance; }
+#time-after { display: inline-block; }
+.time-left { color: #fff; font-weight: 700; font-variant-numeric: tabular-nums; }
 .ask-what h2, .ask-what p { background: var(--ink); }
-.ask-do { display: flex; flex-direction: column; min-width: 0; }
-.code-wrap { position: relative; }
+/* The code box takes what the screen has left; the buttons never give up theirs */
+.ask-do { display: flex; flex-direction: column; min-width: 0; max-height: max(340px, min(100dvh - 450px, 560px)); }
+.ask-do > * { flex: none; }
+.ask-do > .code-wrap { flex: 0 1 auto; min-height: 0; }
+.code-wrap { position: relative; display: flex; flex-direction: column; }
 .code {
-  margin: 0; padding: 16px 0; min-height: 120px; max-height: min(36vh, 330px); overflow: auto; background: #fff; color: var(--ink);
+  position: relative; margin: 0; padding: 16px 0; min-height: 120px; overflow: auto; background: #fff; color: var(--ink);
   font: .9375rem/1.7 var(--mono); counter-reset: ln; scrollbar-width: thin; scrollbar-color: var(--ink) transparent;
 }
 .code .ln { display: block; padding: 0 16px 0 3.6em; text-indent: -3.6em; white-space: pre-wrap; overflow-wrap: anywhere; }
@@ -237,18 +280,29 @@ select.input:disabled { background-color: var(--off); border-color: var(--off); 
   counter-increment: ln; content: counter(ln); display: inline-block; width: 2.4em; margin-right: 1.2em;
   text-indent: 0; text-align: right; color: #6b6b6b; user-select: none;
 }
-/* Edits: old lines fade to grey, new lines are pink; the sign replaces the line number */
+/* Edits: old lines fade to grey, new lines are pink, lines that stay are white; the sign replaces the line number */
+.code.is-diff .ln { padding-left: 2.6em; text-indent: -2.6em; }
+.code.is-diff .ln::before { content: ""; width: 1.6em; margin-right: 1em; }
 .code .ln.is-old { background: var(--tint); color: var(--ink-2); }
 .code .ln.is-new { background: var(--pink-soft); }
-.code .ln.is-old::before { content: "-"; }
-.code .ln.is-new::before { content: "+"; color: var(--ink); font-weight: 700; }
+.code.is-diff .ln.is-old::before { content: "-"; color: var(--ink); }
+.code.is-diff .ln.is-new::before { content: "+"; color: var(--ink); }
+.code mark { background: var(--pink); color: inherit; }
+.code .is-old mark { background: var(--rule); }
+.code .sr-only { user-select: none; }
+.fold {
+  display: block; width: 100%; min-height: 44px; padding: 0 16px 0 2.6em; border: 0; text-align: left;
+  background: none; color: var(--ink-2); font: 500 .9375rem/1.4 var(--sans); text-decoration: underline 2px var(--rule); text-underline-offset: 4px;
+}
+.fold:hover { background: var(--ink); color: #fff; }
+.approval .fold:focus-visible { outline-color: var(--ink); outline-offset: -3px; }
 .code-wrap.is-clipped::after {
   content: ""; position: absolute; inset: auto 0 0; height: 36px; pointer-events: none;
   background: linear-gradient(rgba(255, 255, 255, 0), #fff);
 }
 .code-wrap.at-end::after { display: none; }
 .code-more { margin: 8px 0 0; font-size: 1rem; font-weight: 600; line-height: 1.4; background: var(--ink); }
-.choices { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-top: 16px; }
+.choices { position: sticky; bottom: 0; z-index: 1; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; padding: 16px 0 12px; background: var(--ink); }
 .choices .btn { height: 56px; font-size: 1.125rem; }
 .btn-run { background: var(--pink); border-color: var(--pink); }
 .btn-run:hover:not(:disabled) { background: #fff; border-color: #fff; color: var(--ink); }
@@ -268,8 +322,25 @@ select.input:disabled { background-color: var(--off); border-color: var(--off); 
 .key-help { flex: 1 0 100%; margin: 2px 0 0; font-size: .9375rem; line-height: 1.45; color: var(--ink-2); }
 .key-help code { font: .875rem var(--mono); }
 .keyform:not([hidden]) + .composer { margin-top: 14px; }
+/* Files the person added, and the button that sets the agent on their tests */
+.files { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 8px 16px; margin-bottom: 12px; }
+.file-list {
+  display: flex; flex-wrap: wrap; gap: 6px; margin: 0; padding: 0; list-style: none;
+  /* two rows and the top of a third, so a long list shows there is more */
+  max-height: 90px; overflow: hidden auto; scrollbar-width: thin; scrollbar-color: var(--ink) transparent;
+}
+.file-list li {
+  display: flex; align-items: flex-start; gap: 8px; min-width: 0; padding: 5px 12px 5px 8px; background: var(--tint);
+  font: .875rem/1.5 var(--mono); overflow-wrap: anywhere;
+}
+.file-list li span { min-width: 0; }
+.file-list svg { width: 18px; height: 18px; margin-top: 1px; }
+.fix-hint { grid-column: 1 / -1; margin: 0; font-size: .9375rem; line-height: 1.45; color: var(--ink-2); }
+.fix-hint code { font: .875rem var(--mono); }
 .composer { display: flex; align-items: flex-end; border: 2px solid var(--ink); background: var(--paper); padding: 6px; }
-.composer:has(textarea:focus-visible) { outline: 3px solid var(--pink); outline-offset: 0; }
+.composer .icon-btn { width: 46px; height: 46px; }
+.composer .icon-btn:focus-visible { outline-offset: -3px; }
+.composer:has(textarea:focus-visible), .composer.is-drop { outline: 3px solid var(--pink); outline-offset: 0; }
 .composer textarea {
   flex: 1; min-width: 0; min-height: 46px; max-height: 180px; padding: 10px 14px; resize: none;
   background: none; border: 0; outline: none; line-height: 1.5; caret-color: var(--pink);
@@ -277,7 +348,7 @@ select.input:disabled { background-color: var(--off); border-color: var(--off); 
 .composer textarea::placeholder { color: var(--ink-2); opacity: 1; }
 
 @media (max-width: 1000px) {
-  #bg { opacity: .3; mask-image: none; }
+  #bg { display: none; }
   .bar { flex-wrap: wrap; padding: 14px var(--gut) 12px; }
   .live { flex: 1 1 100%; }
   .live .field-model { flex: 1; }
@@ -298,14 +369,14 @@ select.input:disabled { background-color: var(--off); border-color: var(--off); 
   .intro { margin: 18px 0 16px; font-size: 1.0625rem; }
   .try { width: 100%; }
   .msg-user { margin-top: 30px; }
-  .ask { grid-template-columns: minmax(0, 1fr); padding-block: 18px 16px; }
+  .ask { grid-template-columns: minmax(0, 1fr); padding-block: 18px 4px; }
   #word { height: 60px; }
   .ask-what h2 { margin-top: 8px; font-size: 1.0625rem; }
   .approval-hint { font-size: .9375rem; margin-top: 2px; }
-  .ask-do { margin-top: 12px; }
+  .ask-do { margin-top: 12px; max-height: none; }
   .code { min-height: 0; max-height: 30vh; padding: 10px 0; font-size: .875rem; }
-  .choices { margin-top: 12px; }
-  .choices .btn { height: 52px; }
+  .choices { padding-top: 12px; }
+  .choices .btn { height: 52px; padding-inline: 6px; }
   .keyform { flex-direction: column; align-items: stretch; flex-wrap: nowrap; }
   .keyform .field, .keyform .field-model, .key-help { flex: none; }
   .field { order: 0; }
@@ -314,12 +385,50 @@ select.input:disabled { background-color: var(--off); border-color: var(--off); 
   .keyform .btn { order: 1; margin-top: 6px; }
   .dock { padding-top: 10px; padding-bottom: max(12px, env(safe-area-inset-bottom)); }
   .notice .btn { padding: 0 12px; }
+  .notice.is-question { flex-wrap: wrap; padding: 12px 14px 14px; }
+  .notice.is-question .notice-actions { flex: 1 0 100%; }
+  .notice.is-question .btn { flex: 1 1 0; }
+  .files { grid-template-columns: minmax(0, 1fr); margin-bottom: 10px; }
+  .fix-hint { font-size: .875rem; }
+  .composer textarea { padding-inline: 10px; }
+  .fold { font-size: .875rem; }
 }
-/* Short screens: an empty message box gives its room to the chat while a request waits; a draft stays */
-@media (max-height: 760px) {
-  .code { max-height: 20vh; }
-  .shell:has(.approval:not([hidden])) .live { display: none; }
-  .approval:not([hidden]) ~ .dock:has(#message:placeholder-shown):not(:has(.notice:not([hidden]))) { display: none; }
+@media (max-height: 760px) and (max-width: 760px) { .code { max-height: 20vh; } }
+@media (max-height: 760px) and (min-width: 761px) { .ask-do { max-height: max(300px, 100dvh - 290px); } }
+@media (max-height: 640px) and (min-width: 761px) {
+  .ask { padding-block: 20px 8px; }
+  #word { height: 150px; }
+}
+/* A phone on its side, or a zoomed-in page: no room for the big question, so the words and the code sit side by side */
+@media (max-height: 500px) {
+  .bar { padding-block: 6px; }
+  #word { display: none; }
+  .ask { padding-block: 14px 0; }
+  .ask-what h2 { margin-top: 0; }
+  .code { min-height: 0; padding: 10px 0; }
+}
+@media (max-height: 500px) and (min-width: 560px) {
+  .ask { grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); gap: 0 24px; }
+  .ask-do { margin-top: 0; max-height: calc(100dvh - 100px); }
+  .code { max-height: none; }
+  .code-more { margin-top: 6px; font-size: .875rem; }
+  .choices { padding: 10px 0; }
+}
+/* Phones and short screens: while a request waits, what can't be used gives its room to the request; a draft stays */
+@media (max-width: 760px), (max-height: 760px) {
+  .shell:has(.approval:not([hidden])) .files { display: none; }
+  .approval:not([hidden]) ~ .dock:has(#message:placeholder-shown:not(:focus)) .composer { display: none; }
+  .approval:not([hidden]) ~ .dock:has(#message:placeholder-shown:not(:focus)):not(:has(.notice:not([hidden]))) { display: none; }
+}
+/* Where the session buttons have a row of their own, End session moves up beside the status and the rest step aside */
+@media (max-width: 760px), (max-height: 760px) and (max-width: 1000px) {
+  .shell:has(.approval:not([hidden])) .bar { flex-wrap: nowrap; }
+  .shell:has(.approval:not([hidden])) .live { flex: none; }
+  .shell:has(.approval:not([hidden])) .live > :not(#end-session) { display: none; }
+}
+@media (max-width: 760px) {
+  .shell:has(.approval:not([hidden])) .bar { gap: 10px; }
+  .shell:has(.approval:not([hidden])) .live .btn { padding: 0 12px; }
 }
 @media (max-height: 760px) and (max-width: 760px) { #hero { height: 240px; } }
 @media (prefers-reduced-motion: reduce) {
@@ -337,6 +446,7 @@ select.input:disabled { background-color: var(--off); border-color: var(--off); 
 <template id="i-check"><svg viewBox="0 0 9 9" fill="currentColor" shape-rendering="crispEdges" aria-hidden="true"><path d="M7 1h2v1h-2zM6 2h3v1h-3zM0 3h2v1h-2zM5 3h3v1h-3zM0 4h3v1h-3zM4 4h3v1h-3zM1 5h5v1h-5zM2 6h3v1h-3zM3 7h1v1h-1z"/></svg></template>
 <template id="i-x"><svg viewBox="0 0 9 9" fill="currentColor" shape-rendering="crispEdges" aria-hidden="true"><path d="M0 0h2v1h-2zM7 0h2v1h-2zM0 1h3v1h-3zM6 1h3v1h-3zM1 2h3v1h-3zM5 2h3v1h-3zM2 3h5v1h-5zM3 4h3v1h-3zM2 5h5v1h-5zM1 6h3v1h-3zM5 6h3v1h-3zM0 7h3v1h-3zM6 7h3v1h-3zM0 8h2v1h-2zM7 8h2v1h-2z"/></svg></template>
 <template id="i-clock"><svg viewBox="0 0 9 9" fill="currentColor" shape-rendering="crispEdges" aria-hidden="true"><path d="M2 0h5v1h-5zM1 1h2v1h-2zM6 1h2v1h-2zM0 2h2v1h-2zM4 2h1v1h-1zM7 2h2v1h-2zM0 3h1v1h-1zM4 3h1v1h-1zM8 3h1v1h-1zM0 4h1v1h-1zM4 4h3v1h-3zM8 4h1v1h-1zM0 5h1v1h-1zM8 5h1v1h-1zM0 6h2v1h-2zM7 6h2v1h-2zM1 7h2v1h-2zM6 7h2v1h-2zM2 8h5v1h-5z"/></svg></template>
+<template id="i-file"><svg viewBox="0 0 9 9" fill="currentColor" shape-rendering="crispEdges" aria-hidden="true"><path d="M1 0h5v1h-5zM1 1h1v7h-1zM5 1h2v1h-2zM5 2h3v1h-3zM7 3h1v5h-1zM1 8h7v1h-7zM3 4h3v1h-3zM3 6h3v1h-3z"/></svg></template>
 
 <div id="bg" aria-hidden="true"></div>
 <div class="shell">
@@ -352,7 +462,7 @@ select.input:disabled { background-color: var(--off); border-color: var(--off); 
     <canvas id="strip" aria-hidden="true"></canvas>
   </header>
 
-  <main class="log" id="log" tabindex="-1" aria-label="Conversation">
+  <main class="log" id="log" aria-label="Conversation">
     <h2 class="sr-only">Conversation</h2>
     <div class="log-inner" id="log-inner" role="log" aria-live="polite" aria-relevant="additions">
       <section class="empty" id="empty" aria-labelledby="empty-title">
@@ -360,10 +470,11 @@ select.input:disabled { background-color: var(--off); border-color: var(--off); 
         <canvas id="hero" aria-hidden="true"></canvas>
         <div class="col">
           <p class="intro">This agent looks things up on Wikipedia, works with files and runs Python in a sealed sandbox. Before it runs code, or creates or replaces a file, it shows you exactly what and waits for your yes.</p>
-          <div class="tries" role="group" aria-label="Example messages">
+          <div class="tries" role="group" aria-label="Examples">
             <button class="try" type="button">Use Python to find the 30th Fibonacci number</button>
             <button class="try" type="button">How tall is the Eiffel Tower? Check Wikipedia.</button>
             <button class="try" type="button">Write a three-line poem about rain to poem.txt</button>
+            <button class="try try-project" id="load-sample" type="button"><svg viewBox="0 0 9 9" fill="currentColor" shape-rendering="crispEdges" aria-hidden="true"><path d="M1 0h5v1h-5zM1 1h1v7h-1zM5 1h2v1h-2zM5 2h3v1h-3zM7 3h1v5h-1zM1 8h7v1h-7zM3 4h3v1h-3zM3 6h3v1h-3z"/></svg>Load a sample project to fix</button>
           </div>
         </div>
       </section>
@@ -377,7 +488,7 @@ select.input:disabled { background-color: var(--off); border-color: var(--off); 
         <canvas id="word" aria-hidden="true"></canvas>
         <h2 id="approval-title">The agent wants to run Python</h2>
         <p class="approval-meta" id="approval-meta" hidden></p>
-        <p class="approval-hint" id="approval-hint">If you don't answer in time, it counts as Don't run.</p>
+        <p class="approval-hint" id="approval-hint"><span class="time-left" id="time-left">2:00 left</span> to answer. <span id="time-after">After that, it counts as Don't run.</span></p>
       </div>
       <div class="ask-do">
         <div class="code-wrap" id="code-wrap">
@@ -403,7 +514,10 @@ select.input:disabled { background-color: var(--off); border-color: var(--off); 
       <form class="keyform" id="keyform" autocomplete="off">
         <div class="field">
           <label for="key">API key</label>
-          <input class="input" id="key" name="key" type="password" placeholder="Paste your API key" spellcheck="false" autocapitalize="off" autocomplete="off" aria-describedby="key-help">
+          <div class="key-box">
+            <input class="input" id="key" name="key" type="password" placeholder="Paste your API key" spellcheck="false" autocapitalize="off" autocomplete="off" aria-describedby="key-help">
+            <button class="key-show" id="key-show" type="button" aria-label="Show the API key" hidden>Show</button>
+          </div>
         </div>
         <div class="field field-model" id="model-field" hidden>
           <label for="model" id="model-label">Model</label>
@@ -412,13 +526,21 @@ select.input:disabled { background-color: var(--off); border-color: var(--off); 
         <button class="btn btn-primary" id="start-session" type="submit">Start session</button>
         <p class="key-help" id="key-help">It's the <code>AGENT_API_KEY</code> value in the server's .env file. It stays in this browser tab only.</p>
       </form>
+      <section class="files" id="files" aria-label="Files you added" hidden>
+        <ul class="file-list" id="file-list" role="list" aria-label="Files you added"></ul>
+        <button class="btn" id="fix" type="button" aria-describedby="fix-hint" hidden>Fix the failing tests</button>
+        <p class="fix-hint" id="fix-hint" hidden>To fix a bug, the agent needs a test that fails. Add a test file, like <code>test_cart.py</code>.</p>
+      </section>
       <form class="composer" id="composer" hidden>
+        <input id="file-input" type="file" multiple hidden>
+        <button class="icon-btn" id="add-files" type="button" aria-label="Add files" title="Add text files for the agent to work on"><svg viewBox="0 0 8 8" fill="currentColor" shape-rendering="crispEdges" aria-hidden="true"><path d="M3 0h2v3h3v2h-3v3h-2v-3h-3v-2h3z"/></svg></button>
         <label class="sr-only" for="message">Message to the agent</label>
         <textarea id="message" rows="1" placeholder="Message the agent" title="Enter sends, Shift + Enter adds a line"></textarea>
         <button class="btn btn-primary" id="send" type="submit">Send</button>
       </form>
     </div>
   </div>
+  <p class="sr-only" id="say" aria-live="assertive"></p>
 </div>
 
 <script>
@@ -454,6 +576,8 @@ select.input:disabled { background-color: var(--off); border-color: var(--off); 
     approval: $('approval'), ask: $('ask'), dock: $('dock'), approvalTitle: $('approval-title'), approvalMeta: $('approval-meta'),
     approvalCode: $('approval-code'), codeWrap: $('code-wrap'), codeMore: $('code-more'), allow: $('allow'), deny: $('deny'),
     composer: $('composer'), message: $('message'), send: $('send'),
+    keyShow: $('key-show'), timeLeft: $('time-left'), timeAfter: $('time-after'), say: $('say'),
+    files: $('files'), fileList: $('file-list'), fileInput: $('file-input'), addFiles: $('add-files'), fix: $('fix'), fixHint: $('fix-hint'), loadSample: $('load-sample'),
   };
   const icon = (name) => $('i-' + name).content.firstElementChild.cloneNode(true);
 
@@ -473,14 +597,26 @@ select.input:disabled { background-color: var(--off); border-color: var(--off); 
     key: store.get('agent.key') || '',
     session: store.get('agent.session') || null,
     model: store.get('agent.model') || null,   // the model the current session uses
+    files: [],                                 // names of the files added in this session
+    made: [],                                  // names of the files the agent wrote, as far as this page saw
+    used: Boolean(store.get('agent.used')),    // this session has a chat or files to lose
     busy: false,
+    starting: false,
+    uploading: false,
+    dropping: false,
+    turn: null,                                // the message being answered: its decisions, its "working" line
+    sampleWanted: false,                       // asked for the sample project before starting a session
     needKey: false,                            // the server refused the key: show the key box again
     polling: false,
     pollTimer: null,
     pendingSig: null,
+    asking: null,                              // the request on screen, as describePending() puts it
     lastAnswer: null,
-    answered: false,
+    answered: false,                           // or the answer being sent: 'yes' or 'no'
   };
+
+  for (const k of ['files', 'made']) { try { state[k] = JSON.parse(store.get('agent.' + k)) || []; } catch { /* not a list: start empty */ } }
+  const isBusy = () => state.busy || state.uploading || state.starting;
 
   // ---------- Pixels: lettering and halftones drawn as square cells ----------
   const INK = '#0c0c0c';
@@ -591,7 +727,7 @@ select.input:disabled { background-color: var(--off); border-color: var(--off); 
 
   // The strip under the header shows what the agent is doing.
   const strip = {
-    canvas: $('strip'), mode: 'idle', raf: 0,
+    canvas: $('strip'), mode: 'idle', raf: 0, left: 1,
     draw(now) {
       const { g, w, h } = surface(this.canvas);
       const s = 6;
@@ -600,7 +736,13 @@ select.input:disabled { background-color: var(--off); border-color: var(--off); 
       for (let y = 0; y < rows; y += 1) {
         for (let x = 0; x * s < w; x += 1) {
           const n = noise(x, y);
-          if (this.mode === 'approval') { g.fillStyle = PINK; square(g, x * s, y * s, 5, s); continue; }
+          if (this.mode === 'approval') {
+            // The cells switch off from the right as the time to answer runs out
+            const on = (x * s) / w <= this.left;
+            g.fillStyle = on ? PINK : '#bdbdbd';
+            square(g, x * s, y * s, on ? 5 : 2, s);
+            continue;
+          }
           if (this.mode === 'busy') {
             const phase = (x / 26 - t * 1.5 + n * 0.22) % 1;
             const v = 1 - (phase < 0 ? phase + 1 : phase);
@@ -626,6 +768,18 @@ select.input:disabled { background-color: var(--off); border-color: var(--off); 
   // Approval band: the page fills in black cell by cell, then the question builds in pink.
   const band = {
     canvas: $('band'), word: $('word'), text: 'Run', fill: { p: 1, q: 1 },
+    lines(h) { return bitmap(h > 100 ? [this.text, 'this?'] : [this.text + ' this?']); },
+    rows(map) { return Math.max(map.h - 2, ...map.cells.map((c) => c.y + 1)); },       // room for letters that hang low, like p
+    cell(map, w, h) { return Math.max(2, Math.min(Math.floor(w / map.w), Math.floor(h / this.rows(map)))); },
+    // A longer word is drawn smaller: its box shrinks with it, so no gap opens above the title
+    fit() {
+      this.word.style.height = '';
+      const { clientWidth: w, clientHeight: h } = this.word;
+      if (!w || !h) return;
+      this.map = this.lines(h);
+      this.size = this.cell(this.map, w, h);
+      this.word.style.height = Math.min(h, this.rows(this.map) * this.size + 7) + 'px';
+    },
     draw() {
       const { g, w, h } = surface(this.canvas);
       const s = 12;
@@ -644,8 +798,8 @@ select.input:disabled { background-color: var(--off); border-color: var(--off); 
         }
       }
       const f = surface(this.word);
-      const map = bitmap(f.h > 100 ? [this.text, 'this?'] : [this.text + ' this?']);
-      const c = Math.max(2, Math.min(Math.floor(f.w / map.w), Math.floor(f.h / (map.h - 2))));
+      if (!this.map || !f.w) return;
+      const { map, size: c } = this;
       f.g.fillStyle = PINK;
       for (const cell of map.cells) {
         const v = clamp01((q * (map.w + 26) - cell.x - noise(cell.x, cell.y) * 18) / 8);
@@ -657,7 +811,7 @@ select.input:disabled { background-color: var(--off); border-color: var(--off); 
   function redraw() {
     if (!el.empty.hidden) hero.draw(performance.now());
     strip.draw(performance.now());
-    if (!el.approval.hidden) band.draw();
+    if (!el.approval.hidden) { band.fit(); band.draw(); }
   }
 
   // ---------- API ----------
@@ -665,13 +819,13 @@ select.input:disabled { background-color: var(--off); border-color: var(--off); 
     constructor(status, detail) { super(detail || String(status)); this.status = status; this.detail = detail || ''; }
   }
 
-  async function api(method, path, body) {
+  async function api(method, path, body, signal) {
     if (!state.key) throw new ApiError(0, 'no key');
     const headers = { 'X-API-Key': state.key };
     if (body !== undefined) headers['Content-Type'] = 'application/json';
     let res;
     try {
-      res = await fetch(path, { method, headers, body: body === undefined ? undefined : JSON.stringify(body), cache: 'no-store' });
+      res = await fetch(path, { method, headers, body: body === undefined ? undefined : JSON.stringify(body), cache: 'no-store', signal });
     } catch {
       throw new ApiError(-1, 'network');
     }
@@ -691,45 +845,76 @@ select.input:disabled { background-color: var(--off); border-color: var(--off); 
   function explain(err, context) {
     switch (err.status) {
       case 0:
-        return { text: "Paste your API key first. It's the AGENT_API_KEY value in the server's .env file.", focus: el.key };
+        return { text: "Paste your API key first. It's the AGENT_API_KEY value in the server's .env file.", focus: el.key, about: 'key' };
       case -1:
         return { text: "Can't reach the server. Check that it is still running, then try again." };
       case 401:
-        return { text: "The server didn't accept this API key. Check it against AGENT_API_KEY in the server's .env file and paste it again.", focus: el.key };
+        return { text: "The server didn't accept this API key. Check it against AGENT_API_KEY in the server's .env file and paste it again.", focus: el.key, about: 'key', invalid: true };
       case 404:
         return { text: 'This session no longer exists. It was ended, or it closed after sitting idle. Start a new session to keep going.', action: { label: 'New session', run: newSession } };
       case 409:
-        if (context === 'approve') return { text: "Nothing is waiting for approval any more. It may have timed out, which counts as Don't run.", tone: 'info' };
+        if (context === 'approve') return { text: "Nothing is waiting for approval any more. It may have timed out, which counts as a no.", tone: 'info' };
         return { text: 'This session is still answering your previous message. Wait for that reply, then send again.', tone: 'info' };
       case 429:
-        return { text: 'The server has reached its session limit. Close this page in any other tab that has a session open, or wait a few minutes for idle sessions to close, then try again.' };
+        return { text: 'The server has reached its session limit. Press End session in your other tabs, or wait up to 10 minutes for idle sessions to close, then try again.' };
       default:
         return { text: 'The server ran into a problem (error ' + err.status + '). Try again. If it keeps happening, check the server log.' };
     }
   }
 
-  function showNotice({ text, tone = 'error', action, focus }) {
+  // keep: makes the notice a question, with a second button that changes nothing
+  function showNotice({ text, tone = 'error', action, keep, focus, about = '', invalid = false }) {
     el.noticeIcon.replaceChildren(icon(tone === 'info' ? 'info' : 'alert'));
     el.notice.dataset.tone = tone;
+    el.notice.dataset.about = about;
+    el.notice.classList.toggle('is-question', Boolean(keep));
+    el.noticeClose.hidden = Boolean(keep);
     el.noticeText.textContent = text;
     el.noticeActions.replaceChildren();
-    if (action) {
+    for (const choice of [action, keep]) {
+      if (!choice) continue;
       const b = document.createElement('button');
-      b.type = 'button'; b.className = 'btn'; b.textContent = action.label;
-      b.addEventListener('click', () => { hideNotice(); action.run(); });
+      b.type = 'button'; b.className = 'btn'; b.textContent = choice.label;
+      b.addEventListener('click', () => { hideNotice(); choice.run(); });
       el.noticeActions.appendChild(b);
     }
+    markKey(invalid);
     const wasHidden = el.notice.hidden;
     el.notice.hidden = false;
     if (wasHidden && hasGsap()) {
+      // opacity, not autoAlpha: its buttons must take focus and clicks from the first moment
       reduced
-        ? gsap.fromTo(el.notice, { autoAlpha: 0 }, { autoAlpha: 1, duration: .2 })
-        : gsap.fromTo(el.notice, { autoAlpha: 0, y: -8 }, { autoAlpha: 1, y: 0, duration: .35, ease: 'power3.out' });
+        ? gsap.fromTo(el.notice, { opacity: 0 }, { opacity: 1, duration: .2 })
+        : gsap.fromTo(el.notice, { opacity: 0, y: -8 }, { opacity: 1, y: 0, duration: .35, ease: 'power3.out' });
     }
-    if (focus) focus.focus();
+    if (keep) el.noticeActions.lastElementChild.focus();
+    else if (focus) focus.focus();
+    // A refused key is selected, so pasting replaces it instead of adding to it
+    if (invalid) el.key.select();
   }
   function hideNotice() { el.notice.hidden = true; }
+  function markKey(invalid) {
+    if (invalid) el.key.setAttribute('aria-invalid', 'true'); else el.key.removeAttribute('aria-invalid');
+    el.key.setAttribute('aria-describedby', invalid ? 'notice-text key-help' : 'key-help');
+  }
   const fail = (err, context) => showNotice(explain(err, context));
+  // Deleting a chat can't be undone, so ask first. With nothing to lose, just do it.
+  function askFirst(text, label, run, opener, about) {
+    if (!state.used && !state.busy) return run();
+    showNotice({ text, about, action: { label, run }, keep: { label: 'Keep it', run: () => opener.focus() } });
+  }
+
+  // ---------- Calling you back: the tab's title and icon while a request waits ----------
+  const TITLE = document.title;
+  const tabIcon = document.querySelector('link[rel="icon"]');
+  const ICON = tabIcon.getAttribute('href');
+  const ICON_ASKS = ICON.replace(/%23(0c0c0c|ff3d7f)/g, (m, c) => '%23' + (c === '0c0c0c' ? 'ff3d7f' : '0c0c0c'));
+  function callBack(word) {
+    const title = word ? word + ' this? Sayso is waiting' : TITLE;
+    if (document.title === title) return;
+    document.title = title;
+    tabIcon.setAttribute('href', word ? ICON_ASKS : ICON);
+  }
 
   // ---------- Models ----------
   const shortModel = (name) => name.split('/').pop();
@@ -767,10 +952,13 @@ select.input:disabled { background-color: var(--off); border-color: var(--off); 
       label.textContent = state.pendingSig ? 'Waiting for your answer' : 'The agent is working';
       label.parentElement.classList.toggle('is-waiting', Boolean(state.pendingSig));
     }
-    el.message.placeholder = state.pendingSig ? 'Answer the request first' : state.busy ? 'The agent is working' : 'Message the agent';
+    el.message.placeholder = state.dropping ? 'Drop your files to add them' : state.pendingSig ? 'Answer the request first' : state.busy ? 'The agent is working' : 'Message the agent';
+    callBack(state.pendingSig ? band.text : null);
+    if (state.starting) return setStatus('busy', 'Starting a session');
     if (!state.session) return setStatus('idle', 'No session');
     if (state.pendingSig) return setStatus('approval', 'Waiting for you');
     if (state.busy) return setStatus('busy', 'Working');
+    if (state.uploading) return setStatus('busy', 'Adding files');
     // The model menu beside this already names the model, unless it is hidden or shows another one
     const named = !el.modelField.hidden && el.model.value === state.model;
     setStatus('ready', 'Session ' + state.session + (state.model && !named ? ' on ' + shortModel(state.model) : ''));
@@ -785,11 +973,17 @@ select.input:disabled { background-color: var(--off); border-color: var(--off); 
     if (live && el.modelField.parentElement !== el.live) el.live.prepend(el.modelField);
     if (!live && el.modelField.parentElement !== el.keyform) el.keyform.insertBefore(el.modelField, el.startSession);
     if (keyHadFocus && el.keyform.hidden) el.message.focus();
-    el.send.disabled = !live || state.busy;
-    el.newSession.disabled = state.busy;
-    el.startSession.disabled = state.busy;
-    el.model.disabled = state.busy;
-    el.endSession.disabled = state.busy;
+    const busy = isBusy();
+    el.send.disabled = !live || busy;
+    el.newSession.disabled = busy;
+    el.startSession.disabled = busy;
+    el.startSession.textContent = state.starting ? 'Starting' : 'Start session';
+    el.model.disabled = busy;
+    el.endSession.disabled = state.uploading || state.starting;      // stays on while the agent works: it is the way out
+    el.keyShow.hidden = !el.key.value;
+    el.addFiles.disabled = !live || busy;
+    el.loadSample.disabled = busy;
+    refreshFiles();
     autosize();
     refreshStatus();
   }
@@ -799,7 +993,154 @@ select.input:disabled { background-color: var(--off); border-color: var(--off); 
     state.model = id ? model : null;
     store.set('agent.session', id);
     store.set('agent.model', state.model);
+    setFiles([]);
+    setMade([]);
+    setUsed(false);
+    dropAgain();
     refreshControls();
+  }
+  function setUsed(used) {
+    state.used = used;
+    store.set('agent.used', used ? '1' : null);
+  }
+
+  // ---------- Files ----------
+  // The same rule the server uses to decide whether /fix has something to run.
+  const isTestFile = (path) => /(^|\/)(test_[^/]*|[^/]*_test|conftest)\.py$/i.test(path);
+  function setFiles(names) {
+    state.files = names;
+    store.set('agent.files', names.length ? JSON.stringify(names) : null);
+  }
+  function setMade(names) {
+    state.made = names;
+    store.set('agent.made', names.length ? JSON.stringify(names) : null);
+  }
+  const plainPath = (path) => path.replace(/\\/g, '/').replace(/^(\.\/)+/, '');
+  const isKnownFile = (path) => [...state.files, ...state.made].some((name) => plainPath(name) === plainPath(path));
+  function refreshFiles() {
+    el.files.hidden = !state.session || !state.files.length;
+    const shown = new Set([...el.fileList.children].map((li) => li.textContent));
+    if (shown.size !== state.files.length || state.files.some((name) => !shown.has(name))) {
+      el.fileList.replaceChildren(...state.files.map((name) => {
+        const li = mk('li');
+        const label = mk('span'); label.textContent = name;
+        li.append(icon('file'), label);
+        if (!shown.has(name) && hasGsap() && !reduced) gsap.fromTo(li, { opacity: 0 }, { opacity: 1, duration: .2, ease: 'steps(3)', clearProps: 'opacity' });
+        return li;
+      }));
+      el.fileList.scrollTop = el.fileList.scrollHeight;
+    }
+    const tested = state.files.some(isTestFile);
+    el.fix.hidden = !state.files.some((name) => /\.py$/i.test(name));
+    el.fix.disabled = isBusy() || !tested;
+    el.fixHint.hidden = el.fix.hidden || tested;
+    syncFileScroll();
+  }
+  // A list with more rows than fit must be reachable from the keyboard
+  function syncFileScroll() {
+    if (el.fileList.scrollHeight > el.fileList.clientHeight + 1) el.fileList.tabIndex = 0;
+    else el.fileList.removeAttribute('tabindex');
+  }
+
+  const nameList = (names) => {
+    const first = names.slice(0, names.length > 4 ? 3 : 4);
+    if (names.length > first.length) return first.join(', ') + ' and ' + (names.length - first.length) + ' more';
+    return first.length > 1 ? first.slice(0, -1).join(', ') + ' and ' + first[first.length - 1] : first[0];
+  };
+
+  const MAX_READ = 2 * 1024 * 1024;   // don't load a huge file just for the server to refuse it
+  async function readText(file) {
+    if (file.size > MAX_READ) throw new Error('That file is too big.');
+    let bytes;
+    try { bytes = await file.arrayBuffer(); } catch { throw new Error("The browser couldn't read it."); }
+    let text = '\0';
+    try { text = new TextDecoder('utf-8', { fatal: true }).decode(bytes); } catch { /* not UTF-8 */ }
+    if (text.includes('\0')) throw new Error('The agent can only read plain text (UTF-8).');
+    return text.replace(/\r\n?/g, '\n');   // the server writes its own line endings
+  }
+
+  // files: [{ path, read }]. One at a time, because the server takes one upload per session at once.
+  async function upload(files) {
+    if (!files.length || !state.session || isBusy()) return false;
+    hideNotice();
+    state.uploading = true;
+    refreshControls();
+    const added = [];
+    const refused = new Map();         // reason -> file names
+    const refuse = (why, names) => refused.set(why, [...(refused.get(why) || []), ...names]);
+    let failed = null;
+    for (let i = 0; i < files.length; i += 1) {
+      const { path, read } = files[i];
+      let content;
+      try { content = await read(); } catch (err) { refuse(err.message, [path]); continue; }
+      try {
+        await api('POST', sessionPath('/files'), { path, content });
+        added.push(path);
+      } catch (err) {
+        if (err.status === 409) { refuse(err.detail, files.slice(i).map((f) => f.path)); break; }   // full, or busy in another tab
+        if (err.status === 413 || err.status === 400) { refuse(err.detail, [path]); continue; }
+        failed = err;
+        break;
+      }
+    }
+    state.uploading = false;
+    if (added.length) {
+      const known = added.every((name) => state.files.includes(name));
+      setFiles([...new Set([...state.files, ...added])]);
+      setUsed(true);
+      addEvent((known ? 'Replaced ' : 'Added ') + nameList(added) + '.', null, 'check', true);
+    }
+    if (failed) {
+      if (failed.status === 404) loseSession();
+      fail(failed, 'upload');
+    } else if (refused.size) {
+      showNotice({ text: [...refused].map(([why, names]) => nameList(names) + (names.length > 1 ? " weren't added. " : " wasn't added. ") + why).join(' ') });
+    }
+    refreshControls();
+    return added.length === files.length;
+  }
+
+  const toUpload = (files) => [...files].map((file) => ({ path: file.name, read: () => readText(file) }));
+  async function pickedFiles() {
+    const files = toUpload(el.fileInput.files);
+    el.fileInput.value = '';           // so picking the same file again still counts
+    await upload(files);
+    if (document.activeElement === document.body && !el.addFiles.disabled) el.addFiles.focus({ preventScroll: true });
+  }
+
+  // Files dropped anywhere on the page are added. Without this the browser would open them over the chat.
+  const holdsFiles = (e) => Boolean(e.dataTransfer) && [...e.dataTransfer.types].includes('Files');
+  function setDropping(on) {
+    if (state.dropping === on) return;
+    state.dropping = on;
+    el.composer.classList.toggle('is-drop', on);
+    refreshStatus();
+  }
+  function droppedFiles(e) {
+    if (!holdsFiles(e)) return;
+    e.preventDefault();
+    setDropping(false);
+    if (!state.session) return showNotice({ text: 'Start a session first, then drop your files here.', tone: 'info' });
+    if (isBusy()) return showNotice({ text: "Your files weren't added, because the agent is still working. Drop them again when it's done.", tone: 'info' });
+    upload(toUpload(e.dataTransfer.files));
+  }
+
+  // A small project with one bug: the discount is taken off as an amount, not a percentage.
+  const SAMPLE = {
+    'cart.py': 'def total(prices, discount):\n    """Return the sum of prices with a percentage discount taken off."""\n    return sum(prices) - discount\n',
+    'test_cart.py': 'from cart import total\n\n\ndef test_no_discount():\n    assert total([10, 20], 0) == 30\n\n\ndef test_ten_percent():\n    assert total([100, 100], 10) == 180\n',
+  };
+  async function loadSample() {
+    if (isBusy()) return;
+    if (!state.session) {
+      state.sampleWanted = true;
+      return state.key
+        ? showNotice({ text: 'The sample project is ready. Start a session to load it.', tone: 'info', focus: el.startSession })
+        : showNotice(explain(new ApiError(0)));
+    }
+    state.sampleWanted = false;
+    const done = await upload(Object.entries(SAMPLE).map(([path, content]) => ({ path, read: () => content })));
+    if (done) el.fix.focus({ preventScroll: true });
   }
 
   // ---------- Chat rendering (all dynamic text goes through textContent) ----------
@@ -811,7 +1152,8 @@ select.input:disabled { background-color: var(--off); border-color: var(--off); 
   }
   function add(node, anim = 'up', keepEmpty = false) {
     if (!keepEmpty) el.empty.hidden = true;
-    el.logInner.appendChild(node);
+    // The "working" line stays last, under everything that has happened so far
+    el.logInner.insertBefore(node, state.turn && state.turn.working !== node ? state.turn.working : null);
     if (hasGsap()) {
       if (reduced) gsap.fromTo(node, { autoAlpha: 0 }, { autoAlpha: 1, duration: .2 });
       // stepped, so text arrives in blocks like the lettering
@@ -1104,13 +1446,52 @@ select.input:disabled { background-color: var(--off); border-color: var(--off); 
     return summarizeArgs(args);
   }
 
-  // Plain names for the tools this server ships; any other tool keeps its own name.
-  const TOOL_NAMES = {
-    search_wiki: 'Wikipedia search', get_wiki_page: 'Wikipedia page', run_python: 'Python code', write_file: 'File to write',
-    read_file: 'File to read', append_file: 'File to add to', list_files: 'File list', get_current_time: 'Current time', add_numbers: 'Sum',
+  // What each tool this server ships did, or didn't do. Any other tool keeps its own name.
+  const TOOL_DID = {
+    search_wiki: ['Searched Wikipedia for', "Couldn't search Wikipedia for"], get_wiki_page: ['Read the Wikipedia page', "Couldn't read the Wikipedia page"],
+    run_python: ['Ran Python', "Didn't run Python"], run_tests: ['Ran the tests', "Didn't run the tests"],
+    write_file: ['Wrote', "Didn't write"], edit_file: ['Edited', "Didn't edit"], append_file: ['Added to', "Didn't add to"],
+    read_file: ['Read', "Couldn't read"], list_files: ['Listed the files', "Couldn't list the files"], search_code: ['Searched the files for', "Couldn't search the files for"],
+    get_current_time: ['Checked the time', "Couldn't check the time"], add_numbers: ['Added numbers', "Couldn't add numbers"],
   };
+  const SAVED = { write_file: 'wrote ', edit_file: 'edited ', append_file: 'appended ' };      // how the server starts each success
+  const REFUSED = 'The user chose not to allow this';                                         // how it starts a refusal
+  const NOT_RUN = /^(something went wrong: |unknown tool$|You already called |Your arguments were not valid JSON)/;
+  const SENT_MAX = 500;                                                                       // the server cuts results here
 
-  function addTools(calls) {
+  // Reads the pytest output. The server sends only its start, so this may not be able to tell.
+  function testOutcome(text) {
+    if (/^Stopped: /.test(text)) return ['The tests were stopped', true];
+    if (/no tests ran/.test(text)) return ['Found no tests to run', true];
+    const dots = text.match(/^[.FEsxX]+(?= +\[ *\d+%\]$)/gm) || [];
+    if (/^=+ (FAILURES|ERRORS) =+$|^(FAILED|ERROR) |\b\d+ (failed|errors?)\b/m.test(text) || dots.some((d) => /[FE]/.test(d))) return ['Tests failed', true];
+    return [/\b\d+ passed\b/.test(text) ? 'Tests passed' : 'Ran the tests', false];
+  }
+  // -> [what happened, whether it went wrong]
+  function toolOutcome(name, result, decision) {
+    const words = Object.hasOwn(TOOL_DID, name) ? TOOL_DID[name] : [name, name];
+    const failed = result.startsWith(REFUSED) || NOT_RUN.test(result) || (Object.hasOwn(SAVED, name) && !result.startsWith(SAVED[name]));
+    if (failed) return [words[1], true];
+    if (name === 'run_tests') return testOutcome(result);
+    if (name === 'run_python' && /^Traceback \(most recent call last\)/m.test(result)) return ['Python stopped with an error', true];
+    if (name === 'write_file' && decision && decision.replaced) return ['Replaced', false];
+    return [words[0], false];
+  }
+  // A result as a person should read it: without the tags and instructions meant for the model.
+  function readResult(raw, decision) {
+    if (raw.startsWith(REFUSED)) return { text: decision && decision.how === 'late' ? "No answer came in time, so this didn't run." : "You said no, so this didn't run.", cut: false };
+    const cut = [...raw].length >= SENT_MAX;
+    let text = raw.replace(/<\/?untrusted>\n?/g, '');
+    if (cut && text !== raw) {
+      const tag = '\n</untrusted>';
+      for (let k = tag.length - 1; k > 1; k -= 1) if (text.endsWith(tag.slice(0, k))) { text = text.slice(0, -k); break; }
+    }
+    return { text: text.trimEnd(), cut };
+  }
+  const DECIDED = { yes: ['You allowed it', 'check'], no: ['You said no', 'x'], late: ['No answer in time', 'clock'] };
+
+  // One row for each action. A decision made on the way moves here, onto the action it was about.
+  function addTools(calls, decisions = []) {
     if (!Array.isArray(calls) || calls.length === 0) return;
     const group = document.createElement('div');
     group.className = 'tools';
@@ -1123,19 +1504,37 @@ select.input:disabled { background-color: var(--off); border-color: var(--off); 
       const name = document.createElement('span');
       name.className = 'tool-name';
       const rawName = String(call && call.name != null ? call.name : 'tool');
-      name.textContent = Object.hasOwn(TOOL_NAMES, rawName) ? TOOL_NAMES[rawName] : rawName;
+      const at = decisions.findIndex((d) => d.key === JSON.stringify([rawName, call && call.args]));
+      const decision = at < 0 ? null : decisions.splice(at, 1)[0];
+      const raw = asText(call && call.result != null ? call.result : '');
+      const result = readResult(raw, decision);
+      const [did, bad] = toolOutcome(rawName, raw.startsWith(REFUSED) ? raw : result.text, decision);
+      name.textContent = did;
+      if (bad) det.dataset.tone = 'bad';
+      if (!bad && Object.hasOwn(SAVED, rawName) && call.args && typeof call.args.path === 'string' && !isKnownFile(call.args.path)) setMade([...state.made, call.args.path]);
       const brief = document.createElement('span');
       brief.className = 'tool-sum';
       brief.textContent = briefArgs(call && call.args);
-      sum.append(icon('chev'), name, brief);
+      sum.append(icon('chev'), name);
+      if (brief.textContent) sum.append(brief);
+      if (decision) {
+        const [words, mark] = DECIDED[decision.how];
+        const said = mk('span', 'tool-said');
+        said.dataset.tone = decision.how === 'yes' ? 'yes' : 'no';
+        const text = mk('span'); text.textContent = words;
+        said.append(icon(mark), text);
+        sum.append(said);
+        decision.node.remove();
+      }
 
       const body = document.createElement('div');
       body.className = 'tool-body';
       const l1 = document.createElement('div'); l1.className = 'tool-label'; l1.textContent = 'Sent to ' + rawName;
       const p1 = document.createElement('pre'); p1.textContent = asText(call && call.args != null ? call.args : {});
       const l2 = document.createElement('div'); l2.className = 'tool-label'; l2.textContent = 'Result';
-      const p2 = document.createElement('pre'); p2.textContent = asText(call && call.result != null ? call.result : '');
+      const p2 = document.createElement('pre'); p2.textContent = result.text;
       body.append(l1, p1, l2, p2);
+      if (result.cut) { const p = mk('p', 'tool-cut'); p.textContent = 'Shortened: the server sends only the first ' + SENT_MAX + ' characters.'; body.append(p); }
       det.append(sum, body);
       det.addEventListener('toggle', () => { if (lenis) lenis.resize(); });
       group.appendChild(det);
@@ -1159,43 +1558,220 @@ select.input:disabled { background-color: var(--off); border-color: var(--off); 
     return add(d);
   }
 
-  function scrollToEnd() {
+  // The model service failed. The server sends that as an ordinary reply, always starting the same way.
+  const SERVICE_ERROR = /^the model service \([^)\n]*\) returned an error: /;
+  function addServiceError(reply) {
+    const busy = /\b429\b|rate.?limit/i.test(reply);
+    const line = addEvent(busy
+      ? "The model service is at its limit, so the agent couldn't finish. Wait a minute, then try again."
+      : "The model service returned an error, so the agent couldn't finish.", 'no', 'alert');
+    const det = mk('details', 'tool');
+    const sum = mk('summary');
+    const name = mk('span', 'tool-name'); name.textContent = 'What the service said';
+    sum.append(icon('chev'), name);
+    const body = mk('div', 'tool-body');
+    const pre = mk('pre'); pre.textContent = reply;
+    body.append(pre);
+    det.append(sum, body);
+    det.addEventListener('toggle', () => { if (lenis) lenis.resize(); });
+    add(det);
+    return line;
+  }
+
+  // The last message can be sent again without retyping it.
+  function dropAgain() { const b = el.logInner.querySelector('.again'); if (b) b.remove(); }
+  function addAgain(text, shownAs, label) {
+    dropAgain();
+    const b = mk('button', 'again');
+    b.type = 'button';
+    b.textContent = label;
+    b.addEventListener('click', () => { if (isBusy()) return; el.message.focus({ preventScroll: true }); send(text, shownAs); });
+    add(b);
+  }
+
+  // where: works out the scroll position once the page has laid out
+  function glide(where) {
     requestAnimationFrame(() => {
-      if (lenis) {
-        lenis.resize();
-        lenis.scrollTo(lenis.limit, { duration: .7, easing: (t) => 1 - Math.pow(1 - t, 4) });
-      } else {
-        el.log.scrollTo({ top: el.log.scrollHeight, behavior: reduced ? 'auto' : 'smooth' });
-      }
+      if (lenis) lenis.resize();
+      const top = Math.max(0, Math.min(where(), el.log.scrollHeight - el.log.clientHeight));
+      if (lenis) lenis.scrollTo(top, { duration: .7, easing: (t) => 1 - Math.pow(1 - t, 4) });
+      else el.log.scrollTo({ top, behavior: reduced ? 'auto' : 'smooth' });
     });
+  }
+  const scrollToEnd = () => glide(() => el.log.scrollHeight);
+  // A long answer opens at its first line, with the question above it when both fit
+  const scrollToAnswer = (asked, reply) => glide(() => (reply.offsetTop - asked.offsetTop < el.log.clientHeight * .4 ? asked : reply).offsetTop - 24);
+  // The conversation takes keyboard focus only when there is something to scroll
+  function syncLogScroll() {
+    if (el.log.scrollHeight > el.log.clientHeight + 1) el.log.tabIndex = 0;
+    else el.log.removeAttribute('tabindex');
   }
 
   // ---------- Approval card ----------
   let approvalTl = null;
   let approvalGen = 0;
 
+  // Compares two texts line by line. Returns every line once, as { kind: 'same' | 'old' | 'new', text }.
+  function diffLines(before, after) {
+    const a = before.split('\n');
+    const b = after.split('\n');
+    let top = 0;
+    while (top < a.length && top < b.length && a[top] === b[top]) top += 1;
+    let end = 0;
+    while (end < a.length - top && end < b.length - top && a[a.length - 1 - end] === b[b.length - 1 - end]) end += 1;
+    const row = (kind) => (text) => ({ kind, text });
+    const x = a.slice(top, a.length - end);
+    const y = b.slice(top, b.length - end);
+    const rows = a.slice(0, top).map(row('same'));
+    if (x.length * y.length > 1e6) {
+      rows.push(...x.map(row('old')), ...y.map(row('new')));      // too long to compare: all of the old, then all of the new
+    } else {
+      // len[i][j]: how many lines x from i and y from j have in common
+      const len = Array.from({ length: x.length + 1 }, () => new Uint32Array(y.length + 1));
+      for (let i = x.length - 1; i >= 0; i -= 1) {
+        for (let j = y.length - 1; j >= 0; j -= 1) len[i][j] = x[i] === y[j] ? len[i + 1][j + 1] + 1 : Math.max(len[i + 1][j], len[i][j + 1]);
+      }
+      let i = 0;
+      let j = 0;
+      while (i < x.length || j < y.length) {
+        if (i < x.length && j < y.length && x[i] === y[j]) { rows.push({ kind: 'same', text: x[i] }); i += 1; j += 1; }
+        else if (i < x.length && (j === y.length || len[i + 1][j] >= len[i][j + 1])) { rows.push({ kind: 'old', text: x[i] }); i += 1; }
+        else { rows.push({ kind: 'new', text: y[j] }); j += 1; }
+      }
+    }
+    rows.push(...a.slice(a.length - end).map(row('same')));
+    return markWords(rows);
+  }
+  // Where lines were swapped one for one, note the part of each that differs: [from, to].
+  function markWords(rows) {
+    for (let i = 0; i < rows.length;) {
+      let o = i;
+      while (o < rows.length && rows[o].kind === 'old') o += 1;
+      let n = o;
+      while (n < rows.length && rows[n].kind === 'new') n += 1;
+      if (o > i && o - i === n - o) {
+        for (let k = 0; k < o - i; k += 1) {
+          const was = rows[i + k];
+          const now = rows[o + k];
+          const short = Math.min(was.text.length, now.text.length);
+          let s = 0;
+          while (s < short && was.text[s] === now.text[s]) s += 1;
+          let e = 0;
+          while (e < short - s && was.text[was.text.length - 1 - e] === now.text[now.text.length - 1 - e]) e += 1;
+          // Only worth pointing at when the lines are mostly alike
+          if ((s + e) * 2 >= short) { was.mark = [s, was.text.length - e]; now.mark = [s, now.text.length - e]; }
+        }
+      }
+      i = Math.max(n, i + 1);
+    }
+    return rows;
+  }
+  const lineCount = (n) => n + (n === 1 ? ' line' : ' lines');
+  function diffCount(rows) {
+    const out = rows.filter((r) => r.kind === 'old').length;
+    const into = rows.filter((r) => r.kind === 'new').length;
+    return 'Removes ' + lineCount(out) + ', adds ' + lineCount(into) + '.';
+  }
+
+  function codeLine(text, kind, mark) {
+    const s = mk('span', 'ln' + (kind === 'old' || kind === 'new' ? ' is-' + kind : ''));
+    if (kind === 'old' || kind === 'new') {
+      const said = mk('span', 'sr-only'); said.textContent = kind === 'old' ? 'Removed: ' : 'Added: ';
+      s.appendChild(said);
+    }
+    if (mark && mark[1] > mark[0]) {
+      const m = mk('mark'); m.textContent = text.slice(mark[0], mark[1]);
+      s.append(document.createTextNode(text.slice(0, mark[0])), m, document.createTextNode(text.slice(mark[1])));
+    } else {
+      s.appendChild(document.createTextNode(text.length ? text : ' '));
+    }
+    return s;
+  }
+  // Long stretches that stay the same fold to one row that opens; the change is what needs reading.
+  const CONTEXT = 2;
+  function diffNodes(rows) {
+    const nodes = [];
+    for (let i = 0; i < rows.length;) {
+      if (rows[i].kind !== 'same') { nodes.push(codeLine(rows[i].text, rows[i].kind, rows[i].mark)); i += 1; continue; }
+      let end = i;
+      while (end < rows.length && rows[end].kind === 'same') end += 1;
+      const lines = rows.slice(i, end).map((r) => codeLine(r.text, 'same'));
+      const head = i === 0 ? 0 : CONTEXT;
+      const tail = end === rows.length ? 0 : CONTEXT;
+      const folded = lines.slice(head, lines.length - tail);
+      if (folded.length > 1) {
+        const b = mk('button', 'fold');
+        b.type = 'button';
+        b.textContent = 'Show ' + folded.length + ' unchanged lines';
+        b.addEventListener('click', () => { b.replaceWith(...folded); el.approvalCode.focus({ preventScroll: true }); updateCodeCue(); });
+        nodes.push(...lines.slice(0, head), b, ...lines.slice(lines.length - tail));
+      } else {
+        nodes.push(...lines);
+      }
+      i = end;
+    }
+    return nodes;
+  }
+
   function describePending(p) {
     const args = p.args && typeof p.args === 'object' ? p.args : {};
     if (p.name === 'run_python') {
-      return { word: 'Run', title: 'The agent wants to run Python', meta: null, code: asText(args.code != null ? args.code : args), allow: 'Run it', deny: "Don't run" };
+      return { word: 'Run', title: 'The agent wants to run Python', doing: 'running Python', meta: null, code: asText(args.code != null ? args.code : args), allow: 'Run it', deny: "Don't run" };
     }
     if (p.name === 'write_file') {
       const path = args.path != null ? asText(args.path) : (args.filename != null ? asText(args.filename) : null);
       const content = args.content != null ? asText(args.content) : asText(args);
-      return { word: 'Write', title: 'The agent wants to write a file', meta: path, code: content, allow: 'Write it', deny: "Don't write" };
+      const about = { meta: path, code: content, label: 'What the agent wants to write' };
+      // The page knows the files you added and the ones it saw the agent write; for the rest it can only warn
+      if (path && isKnownFile(path)) {
+        return { ...about, word: 'Replace', title: 'The agent wants to replace a file', doing: 'replacing ' + path, replaced: true, note: 'This file already exists. Everything in it will be replaced.', allow: 'Replace it', deny: "Don't replace" };
+      }
+      return { ...about, word: 'Write', title: 'The agent wants to write a file', doing: 'writing ' + (path || 'a file'), note: 'If this file already exists, it will be replaced.', allow: 'Write it', deny: "Don't write" };
     }
     if (p.name === 'run_tests') {
-      return { word: 'Test', title: 'The agent wants to run the tests', meta: null, code: 'pytest  # runs every test file in this session\'s workspace', allow: 'Run tests', deny: "Don't run" };
+      return { word: 'Test', title: 'The agent wants to run the tests', doing: 'running the tests', meta: null, code: 'pytest  # runs every test file in this session\'s workspace', allow: 'Run tests', deny: "Don't run" };
     }
     if (p.name === 'edit_file') {
-      const mark = (sign, text) => asText(text ?? '').split('\n').map((line) => sign + ' ' + line).join('\n');
-      return { word: 'Edit', title: 'The agent wants to edit a file', meta: asText(args.path ?? ''), code: mark('-', args.old) + '\n' + mark('+', args.new), diff: true, allow: 'Edit it', deny: "Don't edit" };
+      const diff = diffLines(asText(args.old ?? ''), asText(args.new ?? ''));
+      return { word: 'Edit', title: 'The agent wants to edit a file', doing: 'editing ' + asText(args.path ?? 'a file'), meta: asText(args.path ?? ''), diff, note: diffCount(diff), label: 'What the agent wants to change', allow: 'Edit it', deny: "Don't edit" };
     }
-    return { word: 'Allow', title: 'The agent wants to use ' + String(p.name), meta: null, code: asText(args), allow: 'Allow it', deny: "Don't allow" };
+    return { word: 'Allow', title: 'The agent wants to use ' + String(p.name), doing: 'using ' + String(p.name), meta: null, code: asText(args), allow: 'Allow it', deny: "Don't allow" };
   }
+
+  // The server gives 120 seconds to answer (APPROVAL_TIMEOUT in config.py) and doesn't send the time left.
+  const ANSWER_TIME = 120;
+  let clock = null;
+  function startClock() {
+    clearInterval(clock);
+    // Kept for a reload, which must not start the time again
+    let asked = null;
+    try { asked = JSON.parse(store.get('agent.asked')); } catch { /* nothing kept */ }
+    if (!asked || asked.sig !== state.pendingSig) {
+      asked = { sig: state.pendingSig, at: Date.now() };
+      store.set('agent.asked', JSON.stringify(asked));
+    }
+    let warned = false;
+    const tick = () => {
+      const left = Math.max(0, Math.min(ANSWER_TIME, Math.ceil(ANSWER_TIME - 1 - (Date.now() - asked.at) / 1000)));
+      el.timeLeft.textContent = Math.floor(left / 60) + ':' + String(left % 60).padStart(2, '0') + ' left';
+      strip.left = left / ANSWER_TIME;
+      if (strip.mode === 'approval') strip.draw(performance.now());
+      if (left <= 30 && !warned) { warned = true; if (left > 0) say(left + ' seconds left to answer.'); }
+    };
+    tick();
+    clock = setInterval(tick, 1000);
+  }
+  function stopClock() {
+    clearInterval(clock);
+    clock = null;
+    strip.left = 1;
+    store.set('agent.asked', null);
+  }
+  function say(text) { el.say.textContent = ''; setTimeout(() => { el.say.textContent = text; }, 50); }
 
   function showApproval(p) {
     const d = describePending(p);
+    state.asking = { ...d, key: JSON.stringify([p.name, p.args]) };
     band.text = d.word;
     el.approvalTitle.textContent = d.title;
     if (d.meta) {
@@ -1203,32 +1779,30 @@ select.input:disabled { background-color: var(--off); border-color: var(--off); 
       const c = document.createElement('code');
       c.textContent = d.meta;
       el.approvalMeta.appendChild(c);
+      if (d.note) { const n = mk('span', 'count'); n.textContent = d.note; el.approvalMeta.appendChild(n); }
       el.approvalMeta.hidden = false;
     } else {
       el.approvalMeta.hidden = true;
     }
-    el.approvalCode.replaceChildren();
-    const lines = d.code.split('\n');
-    for (const line of lines) {
-      const s = document.createElement('span');
-      s.className = 'ln';
-      if (d.diff) s.classList.add(line[0] === '+' ? 'is-new' : 'is-old');
-      const shown = d.diff ? line.slice(2) : line;
-      s.textContent = shown.length ? shown : ' ';
-      el.approvalCode.appendChild(s);
-    }
+    const lines = d.diff ? diffNodes(d.diff) : d.code.split('\n').map((line) => codeLine(line));
+    el.approvalCode.classList.toggle('is-diff', Boolean(d.diff));
+    el.approvalCode.setAttribute('aria-label', d.label || 'What the agent wants to run');
+    el.approvalCode.replaceChildren(...lines);
     el.approvalCode.scrollTop = 0;
-    el.codeMore.dataset.lines = String(lines.length);
+    el.codeMore.textContent = d.diff ? 'Scroll to read the whole change.' : lines.length + ' lines. Scroll the code to read all of it.';
     el.allow.textContent = d.allow;
     el.deny.textContent = d.deny;
     el.allow.disabled = false;
     el.deny.disabled = false;
-    document.getElementById('approval-hint').textContent = "If you don't answer in time, it counts as " + d.deny + '.';
+    el.timeAfter.textContent = 'After that, it counts as ' + d.deny + '.';
+    startClock();
 
     approvalGen += 1;
     if (approvalTl) approvalTl.kill();
     if (hasGsap()) { gsap.killTweensOf([el.approval, band.fill]); gsap.set([el.approval, el.ask], { clearProps: 'all' }); }
     el.approval.hidden = false;
+    el.approval.scrollTop = 0;
+    band.fit();
     band.fill.p = 1; band.fill.q = 1;
     if (hasGsap() && !document.hidden) {
       if (reduced) {
@@ -1245,7 +1819,12 @@ select.input:disabled { background-color: var(--off); border-color: var(--off); 
     }
     band.draw();
     scrollToEnd();
-    el.approval.focus({ preventScroll: true });
+    // Someone in the middle of a message keeps their cursor, and is told about the request instead
+    if (document.activeElement === el.message && el.message.value.trim()) say(d.title + '. Your message is kept. Press Shift and Tab to reach the request.');
+    else el.approval.focus({ preventScroll: true });
+    // Open an edit at its first changed line when that starts out of view; only unchanged lines sit above it
+    const change = d.diff && el.approvalCode.querySelector('.is-old, .is-new');
+    if (change && change.offsetTop + change.offsetHeight > el.approvalCode.clientHeight - 40) el.approvalCode.scrollTop = change.offsetTop - 40;
     updateCodeCue();
     refreshStatus();
   }
@@ -1258,7 +1837,6 @@ select.input:disabled { background-color: var(--off); border-color: var(--off); 
     el.codeWrap.classList.toggle('is-clipped', clipped);
     el.codeWrap.classList.toggle('at-end', c.scrollTop + c.clientHeight >= c.scrollHeight - 2);
     el.codeMore.hidden = !clipped;
-    if (clipped) el.codeMore.textContent = el.codeMore.dataset.lines + ' lines. Scroll the code to read all of it.';
   }
 
   function hideApproval() {
@@ -1286,24 +1864,40 @@ select.input:disabled { background-color: var(--off); border-color: var(--off); 
   // The server clears it a moment after /approve, so ignore it briefly.
   function closeAnswered() {
     state.lastAnswer = { sig: state.pendingSig, at: Date.now() };
+    closeRequest();
+  }
+  function closeRequest() {
+    stopClock();
     state.pendingSig = null;
     state.answered = false;
     hideApproval();
     refreshStatus();
+  }
+  // Notes a decision in the chat, naming what it was about. When the turn ends it moves onto the action's own row.
+  function decide(how, { doing, key, replaced } = state.asking) {
+    const node = how === 'yes' ? addEvent('You said yes to ' + doing + '.', 'yes', 'check')
+      : how === 'no' ? addEvent('You said no to ' + doing + '. The agent was told no.', 'no', 'x')
+        : addEvent('No answer in time, so ' + doing + ' counted as a no.', 'no', 'clock');
+    if (state.turn) state.turn.decisions.push({ key, how, node, replaced });
   }
 
   async function answer(allow) {
     if (!state.session || !state.pendingSig || state.answered) return;
     el.allow.disabled = true;
     el.deny.disabled = true;
-    const label = (allow ? el.allow : el.deny).textContent;
+    const { pendingSig: sig, asking, turn } = state;
+    state.answered = allow ? 'yes' : 'no';       // on its way: until the server replies, this request isn't unanswered
     try {
       await api('POST', sessionPath('/approve'), { allow });
-      closeAnswered();
-      addEvent(allow ? 'You chose ' + label + '.' : 'You chose ' + label + '. The agent was told no.', allow ? 'yes' : 'no', allow ? 'check' : 'x');
+      if (state.turn !== turn) return;           // the turn or the session ended meanwhile
+      if (state.pendingSig === sig) closeAnswered();
+      decide(allow ? 'yes' : 'no', asking);
     } catch (err) {
+      if (state.turn !== turn || state.pendingSig !== sig) return;
+      state.answered = false;
       if (err.status === 409) {
         closeAnswered();
+        decide('late');
       } else {
         el.allow.disabled = false;
         el.deny.disabled = false;
@@ -1330,11 +1924,20 @@ select.input:disabled { background-color: var(--off); border-color: var(--off); 
       const data = await api('GET', sessionPath('/pending'));
       if (!state.polling) return;
       handlePending(data ? data.pending : null);
+      if (state.turn && state.turn.resumed && !(data && data.pending) && !(await stillWorking())) {
+        if (state.polling) finishResumed();
+        return;
+      }
     } catch (err) {
       if (!state.polling) return;
       if (err.status === 401 || err.status === 404) {
         stopPolling();
-        return; // the open message request reports the same error
+        if (state.turn && state.turn.resumed) {
+          endTurn();
+          if (err.status === 404) loseSession(); else refreshControls();
+          fail(err, 'message');
+        }
+        return; // otherwise the open message request reports the same error
       }
       // Network blips: keep polling.
     }
@@ -1350,104 +1953,159 @@ select.input:disabled { background-color: var(--off); border-color: var(--off); 
         state.answered = false;
         showApproval(p);
       }
-    } else {
+    } else if (!state.answered) {
       settlePending();
     }
   }
   // The approval ended (answered here, timed out, or the reply already came back).
   function settlePending() {
     if (!state.pendingSig) return;
-    if (!state.answered) addEvent('No answer in time, so it counted as ' + el.deny.textContent + '.', 'no', 'clock');
-    state.pendingSig = null;
-    state.answered = false;
-    hideApproval();
-    refreshStatus();
+    decide(state.answered || 'late');
+    closeRequest();
+  }
+
+  // ---------- Turns: from a message to its reply ----------
+  function openTurn(resumed = false) {
+    const working = addWorking();
+    state.turn = { decisions: [], working, resumed, stop: new AbortController() };
+    state.busy = true;
+    store.set('agent.turn', '1');              // so a reload knows an answer was on its way
+    setUsed(true);
+    return state.turn;
+  }
+  function endTurn() {
+    stopPolling();
+    if (state.turn) state.turn.working.remove();
+    state.turn = null;
+    state.busy = false;
+    store.set('agent.turn', null);
+    if (el.notice.dataset.about === 'end') el.noticeText.textContent = endQuestion();      // it may still say the agent is working
+    closeRequest();
+  }
+  // After a reload the page has lost the request that brings the reply, but the agent may still be working and asking.
+  function resumeTurn(pending) {
+    openTurn(true);
+    refreshControls();
+    handlePending(pending);
+    startPolling();
+  }
+  function finishResumed() {
+    endTurn();
+    addEvent("The agent is done. This page was reloaded, so its reply can't be shown here. The agent remembers it, so you can ask for it again.", null, 'check');
+    refreshControls();
+  }
+  // The server has no "are you busy?" call. An upload with a name it always refuses answers that without
+  // writing anything: 409 while the agent works, 400 once it is free.
+  async function stillWorking() {
+    try { await api('POST', sessionPath('/files'), { path: '..', content: '' }); return false; } catch (err) { return err.status !== 400; }
   }
 
   // ---------- Sessions ----------
   function loseSession() {
-    stopPolling();
-    state.pendingSig = null;
-    hideApproval();
+    endTurn();
     setSession(null);
   }
 
   async function newSession() {
     hideNotice();
     if (!state.key) return showNotice(explain(new ApiError(0)));
-    if (state.busy) return;
-    el.newSession.disabled = true;
-    el.startSession.disabled = true;
+    if (isBusy()) return;
     const old = state.session;
+    const create = () => api('POST', '/sessions', { model: el.model.value || null });
+    const removeOld = async () => { try { await api('DELETE', '/sessions/' + encodeURIComponent(old)); } catch { /* already gone */ } };
+    let failed = null;
+    state.starting = true;
+    refreshControls();
     try {
-      if (old) { try { await api('DELETE', '/sessions/' + encodeURIComponent(old)); } catch { /* already gone */ } }
-      setSession(null);
-      const data = await api('POST', '/sessions', { model: el.model.value || null });
+      let data;
+      try {
+        data = await create();
+        if (old) await removeOld();            // only now, so a failed start doesn't cost the old chat
+      } catch (err) {
+        if (!old || err.status !== 429) throw err;
+        await removeOld();                     // the server is full, and this tab's own session holds a place
+        setSession(null);
+        data = await create();
+      }
       state.needKey = false;
+      showKey(false);
       setSession(data.session_id, data.model);
       clearLog();
       addEvent('Session ' + data.session_id + ' started on ' + shortModel(data.model) + '. Its sandbox is ready.', null, 'check', true);
-      el.message.focus();
     } catch (err) {
-      fail(err, 'session');
-    } finally {
-      refreshControls();
+      failed = err;
     }
+    state.starting = false;
+    refreshControls();
+    if (failed) {
+      if (document.activeElement === document.body) (state.session ? el.newSession : el.startSession).focus();
+      return fail(failed, 'session');
+    }
+    el.message.focus();
+    if (state.sampleWanted) loadSample();
   }
 
   async function endSession() {
-    if (!state.session || state.busy) return;
+    if (!state.session || state.uploading || state.starting) return;
     hideNotice();
     const id = state.session;
+    let gone = false;
+    el.endSession.disabled = true;
     try {
       await api('DELETE', '/sessions/' + encodeURIComponent(id));
-      addEvent('Session ' + id + ' ended. Its sandbox was removed.', null, 'x');
     } catch (err) {
-      if (err.status !== 404) return fail(err, 'session');
-      addEvent('Session ' + id + ' had already closed.', null, 'clock');
+      gone = err.status === 404;
+      if (!gone) { refreshControls(); return fail(err, 'session'); }
     }
+    const turn = state.turn;
+    if (turn) { endTurn(); turn.stop.abort(); }      // stop waiting for the answer
     setSession(null);
+    if (gone) addEvent('Session ' + id + ' had already closed.', null, 'clock');
+    else addEvent('Session ' + id + ' ended. Its sandbox and files were removed.', null, 'x');
     el.startSession.focus();
   }
+  const askNewSession = () => askFirst('Start a new session? This chat and all its files will be deleted.', 'New session', newSession, el.newSession);
+  const endQuestion = () => (state.busy
+    ? "The agent is still working. End this session anyway? You won't get its answer, and this chat and all its files will be deleted."
+    : 'End this session? This chat and all its files will be deleted.');
+  const askEndSession = () => askFirst(endQuestion(), 'End session', endSession, el.endSession, 'end');
 
   // ---------- Sending ----------
-  async function send() {
-    const text = el.message.value.trim();
-    if (!text || state.busy) return;
+  // Sends the message box, or a command from a button; a command leaves the draft alone.
+  async function send(command, shownAs) {
+    const text = command || el.message.value.trim();
+    if (!text || isBusy()) return;
     if (!state.key) return showNotice(explain(new ApiError(0)));
     if (!state.session) return showNotice({ text: 'Start a session first, then send your message.', tone: 'info' });
 
     hideNotice();
-    state.busy = true;
+    dropAgain();
+    const asked = addUser(shownAs || text);
+    if (!command) el.message.value = '';
+    const turn = openTurn();
     refreshControls();
-    addUser(text);
-    el.message.value = '';
-    autosize();
-    const working = addWorking();
     startPolling();
     try {
-      const data = await api('POST', sessionPath('/messages'), { text });
-      stopPolling();
+      const data = await api('POST', sessionPath('/messages'), { text }, turn.stop.signal);
+      if (state.turn !== turn) return;         // the session was ended while the agent worked
       settlePending();
-      working.remove();
-      addTools(data && data.tool_calls);
-      addAgent(data ? data.reply : '');
+      endTurn();
+      addTools(data && data.tool_calls, turn.decisions);
+      const reply = data ? data.reply : '';
+      const broke = typeof reply === 'string' && SERVICE_ERROR.test(reply);
+      const answer = broke ? addServiceError(reply) : addAgent(reply);
+      addAgain(text, shownAs || text, broke ? 'Try again' : 'Send again');
+      scrollToAnswer(asked, answer);
     } catch (err) {
-      stopPolling();
-      settlePending();
-      working.remove();
-      if (!el.message.value) { el.message.value = text; autosize(); }
+      if (state.turn !== turn) return;
+      endTurn();
+      if (!command && !el.message.value) el.message.value = text;
       if (err.status === 404) loseSession();
+      else if (command) addAgain(text, shownAs || text, 'Try again');
       fail(err, 'message');
-    } finally {
-      stopPolling();
-      state.pendingSig = null;
-      state.answered = false;
-      hideApproval();
-      state.busy = false;
-      refreshControls();
-      if (!el.composer.hidden && document.activeElement === document.body) el.message.focus({ preventScroll: true });
     }
+    refreshControls();
+    if (!el.composer.hidden && document.activeElement === document.body) el.message.focus({ preventScroll: true });
   }
 
   function autosize() {
@@ -1458,9 +2116,11 @@ select.input:disabled { background-color: var(--off); border-color: var(--off); 
 
   // ---------- Wiring ----------
   el.approvalCode.addEventListener('scroll', updateCodeCue, { passive: true });
-  window.addEventListener('resize', () => { updateCodeCue(); redraw(); });
+  window.addEventListener('resize', () => { updateCodeCue(); syncFileScroll(); syncLogScroll(); redraw(); });
   // A growing approval band (long file names, the scroll note) redraws its cells
   new ResizeObserver(() => { if (!el.approval.hidden) band.draw(); }).observe(el.approval);
+  const logSize = new ResizeObserver(syncLogScroll);
+  logSize.observe(el.log); logSize.observe(el.logInner);
   hero.canvas.addEventListener('pointermove', (e) => {
     const r = hero.canvas.getBoundingClientRect();
     hero.mouse = { x: e.clientX - r.left, y: e.clientY - r.top, on: true };
@@ -1468,27 +2128,57 @@ select.input:disabled { background-color: var(--off); border-color: var(--off); 
   });
   hero.canvas.addEventListener('pointerleave', () => { if (hero.mouse) hero.mouse.on = false; });
   el.key.value = state.key;
+  function showKey(on) {
+    el.key.type = on ? 'text' : 'password';
+    el.keyShow.textContent = on ? 'Hide' : 'Show';
+    el.keyShow.setAttribute('aria-label', on ? 'Hide the API key' : 'Show the API key');
+  }
+  el.keyShow.addEventListener('click', () => { showKey(el.key.type === 'password'); el.key.focus(); });
   let modelTimer = null;
   el.key.addEventListener('input', () => {
     state.key = el.key.value.trim();
     store.set('agent.key', state.key || null);
+    el.keyShow.hidden = !el.key.value;
+    markKey(false);
+    if (el.notice.dataset.about === 'key') hideNotice();      // it was about the key that just changed
     clearTimeout(modelTimer);
     modelTimer = setTimeout(loadModels, 400);
   });
   el.model.addEventListener('change', modelChanged);
   el.keyform.addEventListener('submit', (e) => { e.preventDefault(); newSession(); });
-  el.newSession.addEventListener('click', newSession);
-  el.endSession.addEventListener('click', endSession);
+  el.newSession.addEventListener('click', askNewSession);
+  el.endSession.addEventListener('click', askEndSession);
+  el.notice.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && el.notice.classList.contains('is-question')) { e.preventDefault(); el.noticeActions.lastElementChild.click(); }
+  });
+  window.addEventListener('dragover', (e) => {
+    if (!holdsFiles(e)) return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect = 'copy';
+    setDropping(Boolean(state.session) && !isBusy());
+  });
+  window.addEventListener('dragleave', (e) => { if (!e.relatedTarget) setDropping(false); });
+  window.addEventListener('drop', droppedFiles);
   el.noticeClose.addEventListener('click', hideNotice);
   el.composer.addEventListener('submit', (e) => { e.preventDefault(); send(); });
   el.message.addEventListener('input', autosize);
   el.message.addEventListener('keydown', (e) => {
     if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(); }
+    // Page Up and Page Down move the conversation, unless the message itself is long enough to scroll
+    if ((e.key === 'PageUp' || e.key === 'PageDown') && el.message.scrollHeight <= el.message.clientHeight + 1) {
+      e.preventDefault();
+      const from = el.log.scrollTop;
+      glide(() => from + (e.key === 'PageUp' ? -1 : 1) * el.log.clientHeight * .85);
+    }
   });
   el.allow.addEventListener('click', () => answer(true));
   el.deny.addEventListener('click', () => answer(false));
   el.approval.addEventListener('keydown', (e) => { if (e.key === 'Escape') { e.preventDefault(); answer(false); } });
-  document.querySelectorAll('.try').forEach((b) => b.addEventListener('click', () => {
+  el.addFiles.addEventListener('click', () => el.fileInput.click());
+  el.fileInput.addEventListener('change', pickedFiles);
+  el.fix.addEventListener('click', () => send('/fix', el.fix.textContent));
+  el.loadSample.addEventListener('click', loadSample);
+  document.querySelectorAll('.try:not(.try-project)').forEach((b) => b.addEventListener('click', () => {
     el.message.value = b.textContent;
     autosize();
     if (state.session) send();
@@ -1497,14 +2187,22 @@ select.input:disabled { background-color: var(--off); border-color: var(--off); 
   }));
 
   // ---------- Background and smooth scrolling ----------
+  // The dots drift for a few seconds, then hold still. On narrow screens there is no margin for them, so they never load.
+  const DOTS_RUN = 6000;
+  const roomForDots = window.matchMedia('(min-width: 1001px)');
+  let dotsTimer = null;
+  function restDots() {
+    if (vanta) window.cancelAnimationFrame(vanta.req);
+    dotsTimer = null;
+  }
   async function startEffects() {
-    if (reduced) return;
+    if (reduced || vanta || !roomForDots.matches) return;
     // Data saver: skip 600 KB of WebGL for a background; the static one stays.
     if (navigator.connection && navigator.connection.saveData) return;
     try {
       await loadScript(LIBS.three);
       await loadScript(LIBS.vanta);
-      if (reduced || !window.VANTA) return;
+      if (reduced || vanta || !window.VANTA) return;
       vanta = window.VANTA.DOTS({
         el: '#bg',
         mouseControls: false, touchControls: false, gyroControls: false,
@@ -1513,10 +2211,17 @@ select.input:disabled { background-color: var(--off); border-color: var(--off); 
         color: 0x9a9a9a, color2: 0x9a9a9a,
         size: 2.4, spacing: 26, showLines: false,
       });
+      dotsTimer = setTimeout(restDots, DOTS_RUN);
     } catch {
       vanta = null; // the static background stays
     }
   }
+  roomForDots.addEventListener('change', startEffects);
+  // Resizing clears the drawing: draw one frame at the new size, and stay still
+  window.addEventListener('resize', () => {
+    if (!vanta || dotsTimer) return;
+    requestAnimationFrame(() => { if (vanta && !dotsTimer) { vanta.animationLoop(); window.cancelAnimationFrame(vanta.req); } });
+  });
   async function startLenis() {
     if (reduced) return;
     try {
@@ -1535,6 +2240,7 @@ select.input:disabled { background-color: var(--off); border-color: var(--off); 
   const lenisTick = (time) => { if (lenis) lenis.raf(time * 1000); };
 
   function stopEffects() {
+    clearTimeout(dotsTimer); dotsTimer = null;
     if (vanta) { try { vanta.destroy(); } catch { /* ignore */ } vanta = null; }
     if (lenis) {
       if (hasGsap()) gsap.ticker.remove(lenisTick);
@@ -1554,8 +2260,10 @@ select.input:disabled { background-color: var(--off); border-color: var(--off); 
     // A session id from earlier in this tab: check it still exists.
     if (!state.session || !state.key) { setSession(null); return; }
     try {
-      await api('GET', sessionPath('/pending'));
+      const data = await api('GET', sessionPath('/pending'));
       addEvent('Back in session ' + state.session + '. Earlier messages are not shown here, but the agent still remembers them.', null, 'check', true);
+      if (data.pending || store.get('agent.turn')) resumeTurn(data.pending);
+      else store.set('agent.asked', null);
     } catch (err) {
       setSession(null);
       if (err.status === 401) fail(err, 'session');
